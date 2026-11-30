@@ -68,6 +68,7 @@ def init_db():
         cursor.execute("""ALTER TABLE job_shifts ADD COLUMN IF NOT EXISTS break_minutes INTEGER NOT NULL DEFAULT 0""")
         for col in ("break_start", "break_end", "break2_start", "break2_end"):
             cursor.execute(f"ALTER TABLE job_shifts ADD COLUMN IF NOT EXISTS {col} TEXT DEFAULT ''")
+        cursor.execute("""CREATE TABLE IF NOT EXISTS salary_records (id SERIAL PRIMARY KEY, job_place_id INTEGER NOT NULL, month TEXT NOT NULL, amount INTEGER NOT NULL DEFAULT 0, memo TEXT DEFAULT '', user_id INTEGER DEFAULT 1)""")
         conn.commit()
         conn.close()
         print("PostgreSQLテーブル作成完了")
@@ -176,6 +177,39 @@ def shift_breaks(s):
         if bs and be:
             result.append((bs, be))
     return result
+
+def month_or_today(value):
+    """'YYYY-MM' なら そのまま、そうでなければ今月"""
+    v = (value or "").strip()
+    if len(v) == 7 and v[4] == "-" and v[:4].isdigit() and v[5:].isdigit():
+        return v
+    return date.today().strftime("%Y-%m")
+
+def shift_month(ym, delta):
+    y, m = int(ym[:4]), int(ym[5:])
+    m += delta
+    while m < 1:
+        m += 12; y -= 1
+    while m > 12:
+        m -= 12; y += 1
+    return f"{y:04d}-{m:02d}"
+
+def month_label(ym):
+    return f"{int(ym[:4])}年{int(ym[5:])}月"
+
+def get_salary_records(cursor, month=None, place_id=None):
+    p = ph()
+    sql = f"SELECT * FROM salary_records WHERE user_id={p}"
+    args = [get_user_id()]
+    if month:
+        sql += f" AND month={p}"; args.append(month)
+    if place_id:
+        sql += f" AND job_place_id={p}"; args.append(place_id)
+    try:
+        cursor.execute(sql + " ORDER BY month DESC, id", tuple(args))
+        return fetchall_as_dict(cursor)
+    except Exception:
+        return []
 
 def calc_pay(start_str, end_str, hourly_wage, late_night_wage, break_minutes=0, breaks=None):
     """給料を計算する。22:00〜翌5:00は深夜時給。
@@ -526,6 +560,10 @@ def delete_job_place(place_id):
     cursor = conn.cursor()
     p = ph()
     cursor.execute(f"DELETE FROM job_shifts WHERE job_place_id={p} AND user_id={p}", (place_id, get_user_id()))
+    try:
+        cursor.execute(f"DELETE FROM salary_records WHERE job_place_id={p} AND user_id={p}", (place_id, get_user_id()))
+    except Exception:
+        pass
     cursor.execute(f"DELETE FROM job_places WHERE id={p} AND user_id={p}", (place_id, get_user_id()))
     conn.commit()
     conn.close()
@@ -533,6 +571,7 @@ def delete_job_place(place_id):
 
 @app.route("/jobs/<int:place_id>/shifts")
 def job_shifts(place_id):
+    month = month_or_today(request.args.get("month"))
     conn = get_db_connection()
     cursor = conn.cursor()
     p = ph()
@@ -541,32 +580,24 @@ def job_shifts(place_id):
     if not place:
         conn.close()
         return redirect("/jobs")
-    month_filter = request.args.get("month", "")
-    if month_filter:
-        cursor.execute(f"SELECT * FROM job_shifts WHERE job_place_id={p} AND user_id={p} AND date LIKE {p} ORDER BY date, start_time", (place_id, get_user_id(), f"{month_filter}%"))
-    else:
-        cursor.execute(f"SELECT * FROM job_shifts WHERE job_place_id={p} AND user_id={p} ORDER BY date, start_time", (place_id, get_user_id()))
-    raw_shifts = fetchall_as_dict(cursor)
-    cursor.execute(f"SELECT DISTINCT LEFT(date,7) as ym FROM job_shifts WHERE job_place_id={p} AND user_id={p} ORDER BY ym DESC", (place_id, get_user_id()))
-    month_rows = fetchall_as_dict(cursor)
+    cursor.execute(f"SELECT * FROM job_shifts WHERE job_place_id={p} AND user_id={p} AND date LIKE {p} ORDER BY date, start_time", (place_id, get_user_id(), f"{month}%"))
+    shifts = fetchall_as_dict(cursor)
+    records = get_salary_records(cursor, month, place_id)
     conn.close()
-    months = [r["ym"] for r in month_rows]
-    shifts = []
     total_pay = 0
-    total_hours = 0
     total_work_hours = 0
-    for s in raw_shifts:
+    for s in shifts:
         s["breaks"] = shift_breaks(s)
-        pay, hours, work_hours = calc_pay(s["start_time"], s["end_time"], place["hourly_wage"], place["late_night_wage"], s.get("break_minutes", 0), s["breaks"])
+        pay, _, work_hours = calc_pay(s["start_time"], s["end_time"], place["hourly_wage"], place["late_night_wage"], s.get("break_minutes", 0), s["breaks"])
         s["pay"] = pay
-        s["hours"] = hours
         s["work_hours"] = work_hours
         s["weekday"] = weekday_ja(s["date"])
         total_pay += pay
-        total_hours += hours
         total_work_hours += work_hours
-        shifts.append(s)
-    return render_template("job_shifts.html", place=place, shifts=shifts, months=months, current_month=month_filter, month_filter=month_filter, total_pay=total_pay, total_hours=round(total_hours, 2), total_work_hours=round(total_work_hours, 2))
+    received = records[0] if records else None
+    return render_template("job_shifts.html", place=place, shifts=shifts, month=month, month_name=month_label(month),
+                           prev_month=shift_month(month, -1), next_month=shift_month(month, 1),
+                           total_pay=total_pay, total_work_hours=round(total_work_hours, 2), received=received)
 
 @app.route("/jobs/<int:place_id>/shifts/add", methods=["GET", "POST"])
 def add_job_shift(place_id):
@@ -597,7 +628,7 @@ def add_job_shift(place_id):
             (place_id, date_val, start_time, end_time, break_minutes, b["break_start"], b["break_end"], b["break2_start"], b["break2_end"], memo, get_user_id()))
         conn.commit()
         conn.close()
-        return redirect(f"/jobs/{place_id}/shifts")
+        return redirect(f"/jobs/{place_id}/shifts?month={date_val[:7]}")
     return render_template("add_job_shift.html", place=place)
 
 @app.route("/jobs/<int:place_id>/shifts/delete/<int:shift_id>")
@@ -612,44 +643,99 @@ def delete_job_shift(place_id, shift_id):
 
 @app.route("/salary")
 def salary():
+    month = month_or_today(request.args.get("month"))
     conn = get_db_connection()
     cursor = conn.cursor()
     p = ph()
-    cursor.execute(f"SELECT * FROM job_places WHERE user_id={p}", (get_user_id(),))
+    cursor.execute(f"SELECT * FROM job_places WHERE user_id={p} ORDER BY id", (get_user_id(),))
     places = fetchall_as_dict(cursor)
     place_map = {pl["id"]: pl for pl in places}
-    cursor.execute(f"SELECT * FROM job_shifts WHERE user_id={p} ORDER BY date DESC", (get_user_id(),))
+    cursor.execute(f"SELECT * FROM job_shifts WHERE user_id={p}", (get_user_id(),))
     all_shifts = fetchall_as_dict(cursor)
+    records = get_salary_records(cursor)
     conn.close()
-    grand_total_pay = 0
-    grand_total_hours = 0
-    place_totals = {}
-    monthly = {}
+
+    # 月ごと・バイト先ごとの「計算した給料」
+    calc = {}    # (month, place_id) -> {"pay":, "hours":, "days":}
     for s in all_shifts:
         pl = place_map.get(s["job_place_id"])
-        if not pl:
+        if not pl or not s.get("date"):
             continue
         pay, _, hours = calc_pay(s["start_time"], s["end_time"], pl["hourly_wage"], pl["late_night_wage"], s.get("break_minutes", 0), shift_breaks(s))
-        s["pay"] = pay
-        s["hours"] = hours
-        s["work_hours"] = hours
-        s["weekday"] = weekday_ja(s["date"])
-        s["place_name"] = pl["name"]
-        grand_total_pay += pay
-        grand_total_hours += hours
-        pname = pl["name"]
-        if pname not in place_totals:
-            place_totals[pname] = {"total_pay": 0, "total_hours": 0}
-        place_totals[pname]["total_pay"] += pay
-        place_totals[pname]["total_hours"] = round(place_totals[pname]["total_hours"] + hours, 2)
-        ym = s["date"][:7]
-        if ym not in monthly:
-            monthly[ym] = {"total_pay": 0, "total_hours": 0, "shifts": []}
-        monthly[ym]["total_pay"] += pay
-        monthly[ym]["total_hours"] = round(monthly[ym]["total_hours"] + hours, 2)
-        monthly[ym]["shifts"].append(s)
-    sorted_months = sorted(monthly.keys(), reverse=True)
-    return render_template("salary.html", grand_total_pay=grand_total_pay, grand_total_hours=round(grand_total_hours, 2), place_totals=place_totals, monthly=monthly, sorted_months=sorted_months)
+        key = (s["date"][:7], pl["id"])
+        c = calc.setdefault(key, {"pay": 0, "hours": 0, "days": 0})
+        c["pay"] += pay
+        c["hours"] += hours
+        c["days"] += 1
+    # 「もらった給料」
+    got = {}     # (month, place_id) -> record
+    for r in records:
+        got[(r["month"], r["job_place_id"])] = r
+
+    # 選んだ月の表
+    rows = []
+    for pl in places:
+        c = calc.get((month, pl["id"]), {"pay": 0, "hours": 0, "days": 0})
+        r = got.get((month, pl["id"]))
+        if c["days"] == 0 and r is None:
+            continue
+        rows.append({"place": pl, "calc": c["pay"], "hours": round(c["hours"], 2), "days": c["days"],
+                     "received": r["amount"] if r else None, "record": r})
+    total_calc = sum(r["calc"] for r in rows)
+    total_received = sum(r["received"] or 0 for r in rows)
+    has_received = any(r["received"] is not None for r in rows)
+
+    # 月ごとの一覧
+    months = sorted({k[0] for k in calc} | {k[0] for k in got}, reverse=True)
+    history = []
+    for m in months:
+        history.append({"month": m, "name": month_label(m),
+                        "calc": sum(v["pay"] for k, v in calc.items() if k[0] == m),
+                        "received": sum(v["amount"] for k, v in got.items() if k[0] == m),
+                        "has_received": any(k[0] == m for k in got)})
+
+    return render_template("salary.html", month=month, month_name=month_label(month),
+                           prev_month=shift_month(month, -1), next_month=shift_month(month, 1),
+                           rows=rows, total_calc=total_calc, total_received=total_received, has_received=has_received,
+                           places=places, history=history)
+
+@app.route("/salary/record", methods=["POST"])
+def save_salary_record():
+    """もらった給料を保存（同じ月・同じバイト先は上書き）"""
+    back = request.form.get("back") or "/salary"
+    if not back.startswith("/") or back.startswith("//"):
+        back = "/salary"
+    try:
+        place_id = int(request.form["job_place_id"])
+        amount = int(str(request.form.get("amount", "0")).replace(",", "").strip() or 0)
+    except (KeyError, ValueError):
+        return redirect(back)
+    month = month_or_today(request.form.get("month"))
+    memo = request.form.get("memo", "").strip()
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    p = ph()
+    cursor.execute(f"SELECT id FROM job_places WHERE id={p} AND user_id={p}", (place_id, get_user_id()))
+    if fetchone_as_dict(cursor):
+        cursor.execute(f"DELETE FROM salary_records WHERE job_place_id={p} AND month={p} AND user_id={p}", (place_id, month, get_user_id()))
+        cursor.execute(f"INSERT INTO salary_records (job_place_id, month, amount, memo, user_id) VALUES ({ph(5)})", (place_id, month, amount, memo, get_user_id()))
+        conn.commit()
+    conn.close()
+    return redirect(back)
+
+@app.route("/salary/record/delete/<int:record_id>")
+def delete_salary_record(record_id):
+    back = request.args.get("back") or "/salary"
+    if not back.startswith("/") or back.startswith("//"):
+        back = "/salary"
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    p = ph()
+    cursor.execute(f"DELETE FROM salary_records WHERE id={p} AND user_id={p}", (record_id, get_user_id()))
+    conn.commit()
+    conn.close()
+    return redirect(back)
+
 @app.route("/notification")
 def notification():
     lang = session.get("lang", "ja")

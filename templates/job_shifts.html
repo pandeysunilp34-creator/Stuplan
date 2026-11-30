@@ -3,145 +3,87 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>StuPlan - {{ place.name }} 勤務実績</title>
+    <title>StuPlan - {{ place.name }}</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-    <style>
-        :root {
-            --accent: #4f46e5;
-            --accent-light: #eef2ff;
-            --header-bg: linear-gradient(135deg, #4f46e5, #7c3aed);
-            --text: #1e1b4b;
-            --sub: #6b7280;
-            --border: #e5e7eb;
-            --sat: #2563eb;
-            --sun: #dc2626;
-        }
-        body { background: #f1f5f9; min-height: 100vh; }
-        .page-header { background: var(--header-bg); color: white; padding: 20px 16px 16px; }
-        .page-header .back { color: rgba(255,255,255,0.75); font-size: 0.8rem; text-decoration: none; display: block; margin-bottom: 8px; }
-        .page-header h1 { font-size: 1.3rem; font-weight: 700; margin: 0 0 2px; }
-        .page-header p { font-size: 0.8rem; opacity: 0.8; margin: 0; }
-        .container { max-width: 700px; margin: 0 auto; padding: 16px; padding-bottom: 90px; }
-        .summary-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; margin-bottom: 16px; }
-        .s-card { background: white; border-radius: 12px; padding: 12px 10px; text-align: center; box-shadow: 0 1px 4px rgba(0,0,0,0.07); }
-        .s-card .val { font-size: 1.3rem; font-weight: 800; color: var(--accent); line-height: 1.1; }
-        .s-card .lbl { font-size: 0.7rem; color: var(--sub); margin-top: 2px; }
-        .wage-bar { background: var(--accent-light); border-radius: 10px; padding: 10px 14px; margin-bottom: 14px; display: flex; gap: 20px; font-size: 0.82rem; color: var(--text); }
-        .action-bar { display: flex; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; align-items: center; }
-        .btn-add { background: var(--accent); color: white; border: none; padding: 10px 18px; border-radius: 10px; font-size: 0.9rem; font-weight: 600; text-decoration: none; white-space: nowrap; }
-        .month-form { display: flex; gap: 6px; align-items: center; }
-        .month-form input { padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; font-size: 0.85rem; }
-        .month-form button { background: white; border: 1px solid var(--border); padding: 8px 12px; border-radius: 8px; cursor: pointer; font-size: 0.85rem; }
-        .clear-link { color: var(--sub); font-size: 0.8rem; text-decoration: none; }
-        .table-wrap { background: white; border-radius: 14px; overflow: hidden; box-shadow: 0 1px 6px rgba(0,0,0,0.08); overflow-x: auto; }
-        table { width: 100%; border-collapse: collapse; min-width: 480px; }
-        thead th { background: #1e1b4b; color: white; font-size: 0.75rem; font-weight: 600; padding: 10px 8px; text-align: center; white-space: nowrap; }
-        tbody tr:nth-child(odd) { background: #f9fafb; }
-        tbody tr:nth-child(even) { background: #ffffff; }
-        tbody tr:hover { background: var(--accent-light); }
-        td { padding: 9px 6px; font-size: 0.82rem; text-align: center; border-bottom: 1px solid #f3f4f6; white-space: nowrap; color: #374151; }
-        td.date-cell { font-weight: 600; color: #1f2937; }
-        td.sat { color: var(--sat); font-weight: 700; }
-        td.sun { color: var(--sun); font-weight: 700; }
-        td.pay-cell { font-weight: 700; color: var(--accent); }
-        td.break-cell { font-size: 0.75rem; line-height: 1.45; color: #6b7280; }
-        td.work-cell { font-weight: 600; color: #059669; }
-        td.memo-cell { font-size: 0.75rem; color: var(--sub); text-align: left; max-width: 100px; overflow: hidden; text-overflow: ellipsis; }
-        tfoot td { background: #1e1b4b; color: white; font-weight: 700; font-size: 0.82rem; padding: 10px 8px; text-align: center; }
-        .del-btn { color: #ef4444; font-size: 0.75rem; text-decoration: none; padding: 2px 6px; border-radius: 4px; }
-        .empty { text-align: center; padding: 40px 20px; color: var(--sub); }
-        .empty .icon { font-size: 2.5rem; margin-bottom: 10px; }
-    </style>
 </head>
-<body>
-    <div class="page-header">
-        <a href="/jobs" class="back">← バイト先一覧</a>
-        <h1>💼 {{ place.name }}</h1>
-        <p>勤務実績一覧</p>
+<body class="sp-body">
+    <div class="sp-top">
+        <a href="/jobs">← バイト先</a>
+        <h1>{{ place.name }}</h1>
     </div>
-    <div class="container">
-        <div class="summary-grid">
-            <div class="s-card">
-                <div class="val">¥{{ "{:,}".format(total_pay) }}</div>
-                <div class="lbl">{% if month_filter %}{{ month_filter }}{% else %}全期間{% endif %} 合計給料</div>
-            </div>
-            <div class="s-card">
-                <div class="val">{{ total_work_hours }}h</div>
-                <div class="lbl">実働時間</div>
-            </div>
-            <div class="s-card">
-                <div class="val">{{ shifts|length }}</div>
-                <div class="lbl">勤務日数</div>
-            </div>
+    <div class="sp-wrap">
+        <div class="sp-month">
+            <a href="?month={{ prev_month }}">← 前の月</a>
+            <strong>{{ month_name }}</strong>
+            <a href="?month={{ next_month }}">次の月 →</a>
         </div>
-        <div class="wage-bar">
-            <span>⏰ 通常時給 ¥{{ "{:,}".format(place.hourly_wage) }}</span>
-            <span>🌙 深夜時給 ¥{{ "{:,}".format(place.late_night_wage) }}</span>
+
+        <div class="sp-box">
+            <div class="sp-muted">この月の給料（計算）</div>
+            <div class="sp-big">{{ "{:,}".format(total_pay) }}円</div>
+            <div class="sp-muted">{{ shifts|length }}日 ／ 実働 {{ total_work_hours }}時間 ／ 時給 {{ "{:,}".format(place.hourly_wage) }}円・深夜 {{ "{:,}".format(place.late_night_wage) }}円</div>
         </div>
-        <div class="action-bar">
-            <a href="/jobs/{{ place.id }}/shifts/add" class="btn-add">＋ シフト追加</a>
-            <form method="GET" class="month-form">
-                <input type="month" name="month" value="{{ month_filter }}">
-                <button type="submit">絞込</button>
-                {% if month_filter %}<a href="/jobs/{{ place.id }}/shifts" class="clear-link">クリア</a>{% endif %}
+
+        <a href="/jobs/{{ place.id }}/shifts/add" class="sp-btn sp-wide" style="margin-bottom:14px;">＋ シフトを追加</a>
+
+        <div class="sp-box">
+            <h2>シフト一覧</h2>
+            {% if shifts %}
+            <div class="sp-table-wrap">
+                <table class="sp-table">
+                    <thead>
+                        <tr><th>日付</th><th>時間</th><th>休憩</th><th class="r">給料</th></tr>
+                    </thead>
+                    <tbody>
+                        {% for s in shifts %}
+                        <tr>
+                            <td>{{ s.date[5:7]|int }}/{{ s.date[8:10]|int }}
+                                <span class="{% if s.weekday == '土' %}sp-sat{% elif s.weekday == '日' %}sp-sun{% endif %}">({{ s.weekday }})</span>
+                                {% if s.memo %}<div class="sp-muted">{{ s.memo }}</div>{% endif %}
+                            </td>
+                            <td>{{ s.start_time }}〜{{ s.end_time }}<div class="sp-muted">実働 {{ s.work_hours }}h</div></td>
+                            <td>{% if s.breaks %}{% for b in s.breaks %}<div>{{ b[0] }}〜{{ b[1] }}</div>{% endfor %}{% elif s.break_minutes %}{{ s.break_minutes }}分{% else %}<span class="sp-muted">なし</span>{% endif %}</td>
+                            <td class="r">{{ "{:,}".format(s.pay) }}円<div><a href="/jobs/{{ place.id }}/shifts/delete/{{ s.id }}" class="sp-del" onclick="return confirm('このシフトを削除しますか？')">削除</a></div></td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                    <tfoot>
+                        <tr><td>合計</td><td>実働 {{ total_work_hours }}h</td><td></td><td class="r">{{ "{:,}".format(total_pay) }}円</td></tr>
+                    </tfoot>
+                </table>
+            </div>
+            {% else %}
+            <p class="sp-muted">この月のシフトはまだありません。</p>
+            {% endif %}
+        </div>
+
+        <div class="sp-box">
+            <h2>もらった給料（{{ month_name }}分）</h2>
+            {% if received %}
+            <p>
+                <strong>{{ "{:,}".format(received.amount) }}円</strong>
+                {% set diff = received.amount - total_pay %}
+                {% if total_pay %}<span class="sp-muted">（計算との差：<span class="{{ 'sp-plus' if diff >= 0 else 'sp-minus' }}">{{ "{:+,}".format(diff) }}円</span>）</span>{% endif %}
+                {% if received.memo %}<div class="sp-muted">{{ received.memo }}</div>{% endif %}
+            </p>
+            {% endif %}
+            <form method="POST" action="/salary/record" class="sp-form">
+                <input type="hidden" name="job_place_id" value="{{ place.id }}">
+                <input type="hidden" name="month" value="{{ month }}">
+                <input type="hidden" name="back" value="/jobs/{{ place.id }}/shifts?month={{ month }}">
+                <label>金額（円）</label>
+                <div class="sp-row">
+                    <input type="number" name="amount" min="0" inputmode="numeric" value="{{ received.amount if received else '' }}" placeholder="例：85000" required>
+                    <button type="submit" class="sp-btn">{{ '更新' if received else '保存' }}</button>
+                </div>
+                <label>メモ（任意）</label>
+                <input type="text" name="memo" value="{{ received.memo if received else '' }}" placeholder="例：交通費込み、12/25振込">
             </form>
+            {% if received %}
+            <p style="margin-top:10px;"><a href="/salary/record/delete/{{ received.id }}?back={{ ('/jobs/' ~ place.id ~ '/shifts?month=' ~ month)|urlencode }}" class="sp-del" onclick="return confirm('この記録を削除しますか？')">記録を削除</a></p>
+            {% endif %}
         </div>
-        {% if shifts %}
-        <div class="table-wrap">
-            <table>
-                <thead>
-                    <tr>
-                        <th>日付</th>
-                        <th>曜</th>
-                        <th>出勤</th>
-                        <th>退勤</th>
-                        <th>休憩</th>
-                        <th>実働</th>
-                        <th>給料</th>
-                        <th>メモ</th>
-                        <th></th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for s in shifts %}
-                    {% set wd = s.weekday %}
-                    <tr>
-                        <td class="date-cell">{{ s.date[5:7] }}/{{ s.date[8:10] }}</td>
-                        <td class="{% if wd == '土' %}sat{% elif wd == '日' %}sun{% endif %}">{{ wd }}</td>
-                        <td>{{ s.start_time }}</td>
-                        <td>{{ s.end_time }}</td>
-                        <td class="break-cell">{% if s.breaks %}{% for b in s.breaks %}<div>{{ b[0] }}〜{{ b[1] }}</div>{% endfor %}{% elif s.break_minutes and s.break_minutes > 0 %}{{ s.break_minutes }}分{% else %}—{% endif %}</td>
-                        <td class="work-cell">{{ s.work_hours }}h</td>
-                        <td class="pay-cell">¥{{ "{:,}".format(s.pay) }}</td>
-                        <td class="memo-cell">{{ s.memo or '' }}</td>
-                        <td><a href="/jobs/{{ place.id }}/shifts/delete/{{ s.id }}" class="del-btn" onclick="return confirm('削除しますか？')">🗑</a></td>
-                    </tr>
-                    {% endfor %}
-                </tbody>
-                <tfoot>
-                    <tr>
-                        <td colspan="5" style="text-align:right;">合計</td>
-                        <td>{{ total_work_hours }}h</td>
-                        <td>¥{{ "{:,}".format(total_pay) }}</td>
-                        <td colspan="2"></td>
-                    </tr>
-                </tfoot>
-            </table>
-        </div>
-        {% else %}
-        <div class="empty">
-            <div class="icon">📋</div>
-            <p>シフトがまだありません</p>
-            <p style="font-size:0.8rem; margin-top:6px;">「＋ シフト追加」から入力してください</p>
-        </div>
-        {% endif %}
     </div>
-    <nav class="bottom-nav">
-        <a href="/home" class="nav-item"><span class="nav-icon">🏠</span><span>Home</span></a>
-        <a href="/schedule" class="nav-item"><span class="nav-icon">📅</span><span>Schedule</span></a>
-        <a href="/homework" class="nav-item"><span class="nav-icon">📝</span><span>Homework</span></a>
-        <a href="/parttime" class="nav-item active"><span class="nav-icon">💼</span><span>Part-time</span></a>
-        <a href="/dashboard" class="nav-item"><span class="nav-icon">📊</span><span>Dashboard</span></a>
-    </nav>
+    {% include "_job_nav.html" %}
 </body>
 </html>
