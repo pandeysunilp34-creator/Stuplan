@@ -20,6 +20,14 @@
         .btn-submit { width: 100%; background: #2e8b57; color: white; border: none; padding: 14px; border-radius: 12px; font-size: 1rem; font-weight: bold; cursor: pointer; }
         .back-link { display: inline-block; color: #888; text-decoration: none; font-size: 0.85rem; margin-bottom: 12px; }
         .wage-row { display: flex; gap: 10px; font-size: 0.8rem; color: #888; margin-bottom: 8px; }
+        .break-box { background: #f8faf9; border: 1px solid #e3ece7; border-radius: 12px; padding: 12px; margin-bottom: 16px; }
+        .break-title { font-size: 0.85rem; color: #555; font-weight: bold; margin-bottom: 8px; }
+        .break-row { display: grid; grid-template-columns: auto 1fr auto 1fr; gap: 6px; align-items: center; margin-bottom: 8px; }
+        .break-row input { min-width: 0; width: 100%; padding: 9px 8px; border: 1px solid #ddd; border-radius: 10px; font-size: 0.95rem; box-sizing: border-box; background: white; }
+        .break-no { font-size: 0.75rem; color: #2e8b57; font-weight: bold; white-space: nowrap; }
+        .tilde { color: #888; }
+        .add-break { background: none; border: 1px dashed #2e8b57; color: #2e8b57; border-radius: 10px; padding: 8px 12px; font-size: 0.85rem; cursor: pointer; width: 100%; }
+        .break-error { color: #c0392b; font-size: 0.8rem; margin-top: 6px; }
     </style>
 </head>
 <body style="background:#f4f7f4; min-height:100vh;">
@@ -47,13 +55,22 @@
                     <label>🕐 終了時間</label>
                     <input type="time" name="end_time" id="endTime" required>
                 </div>
-                <div class="form-group">
-                    <label>☕ 休憩時間（分）</label>
-                    <input type="number" name="break_minutes" id="breakMinutes" value="0" min="0" max="180" placeholder="例：45">
-                </div>
-                <div class="form-group">
-                    <label>☕ 休憩時間（分）</label>
-                    <input type="number" name="break_minutes" id="breakMinutes" value="0" min="0" max="180" placeholder="例：45">
+                <div class="break-box">
+                    <div class="break-title">☕ 休憩（なければ空のままでOK）</div>
+                    <div class="break-row">
+                        <span class="break-no">1回目</span>
+                        <input type="time" name="break_start" id="b1s" aria-label="休憩1 開始">
+                        <span class="tilde">〜</span>
+                        <input type="time" name="break_end" id="b1e" aria-label="休憩1 終了">
+                    </div>
+                    <div class="break-row" id="break2Row" hidden>
+                        <span class="break-no">2回目</span>
+                        <input type="time" name="break2_start" id="b2s" aria-label="休憩2 開始">
+                        <span class="tilde">〜</span>
+                        <input type="time" name="break2_end" id="b2e" aria-label="休憩2 終了">
+                    </div>
+                    <button type="button" class="add-break" id="addBreak">＋ 休憩をもう1回追加</button>
+                    <div class="break-error" id="breakError" hidden></div>
                 </div>
                 <div class="form-group">
                     <label>📝 メモ（任意）</label>
@@ -62,7 +79,7 @@
                 <div class="preview-box" id="previewBox" style="display:none;">
                     <div class="pay-label">予想給料</div>
                     <div class="pay-num" id="previewPay">¥0</div>
-                    <div class="pay-label"><span id="previewHours">0</span>時間勤務</div>
+                    <div class="pay-label"><span id="previewHours">0</span></div>
                 </div>
                 <button type="submit" class="btn-submit">💾 シフトを追加する</button>
             </form>
@@ -78,32 +95,49 @@
     <script>
         const hourlyWage = {{ place.hourly_wage }};
         const lateNightWage = {{ place.late_night_wage }};
-        document.getElementById('dateInput').value = new Date().toISOString().split('T')[0];
+        const $ = id => document.getElementById(id);
+        // 今日の日付（日本時間）をデフォルトに
+        const now = new Date();
+        $('dateInput').value = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
+
+        const toMin = v => { if (!v) return null; const [h, m] = v.split(':').map(Number); return h * 60 + m; };
+        const fmtH = min => (min / 60).toFixed(2).replace(/\.?0+$/, '');
+
         function calcPay() {
-            const start = document.getElementById('startTime').value;
-            const end = document.getElementById('endTime').value;
-            const brk = parseInt(document.getElementById('breakMinutes').value) || 0;
-            if (!start || !end) { document.getElementById('previewBox').style.display = 'none'; return; }
-            let [sh, sm] = start.split(':').map(Number);
-            let [eh, em] = end.split(':').map(Number);
-            let startMin = sh * 60 + sm;
-            let endMin = eh * 60 + em;
-            if (endMin <= startMin) endMin += 24 * 60;
-            let workEndMin = endMin - brk;
-            let totalPay = 0;
-            for (let m = startMin; m < workEndMin; m++) {
+            const s = toMin($('startTime').value), eRaw = toMin($('endTime').value);
+            $('breakError').hidden = true;
+            if (s === null || eRaw === null) { $('previewBox').style.display = 'none'; return; }
+            const e = eRaw <= s ? eRaw + 1440 : eRaw;
+            const off = new Set();
+            let half = false, outside = false;
+            [['b1s', 'b1e'], ['b2s', 'b2e']].forEach(([a, b]) => {
+                let b1 = toMin($(a).value), b2 = toMin($(b).value);
+                if (b1 === null && b2 === null) return;
+                if (b1 === null || b2 === null) { half = true; return; }
+                if (b1 < s) b1 += 1440;
+                if (b2 <= b1) b2 += 1440;
+                if (b1 >= e) outside = true;
+                for (let m = Math.max(b1, s); m < Math.min(b2, e); m++) off.add(m);
+            });
+            let normal = 0, night = 0;
+            for (let m = s; m < e; m++) {
+                if (off.has(m)) continue;
                 const hour = Math.floor(m / 60) % 24;
-                totalPay += (hour >= 22 || hour < 5) ? lateNightWage / 60 : hourlyWage / 60;
+                if (hour >= 22 || hour < 5) night++; else normal++;
             }
-            const totalHours = ((endMin - startMin) / 60).toFixed(2);
-            const workHours = ((workEndMin - startMin) / 60).toFixed(2);
-            document.getElementById('previewPay').textContent = '¥' + Math.round(totalPay).toLocaleString();
-            document.getElementById('previewHours').textContent = '実働' + workHours + '時間（拘束' + totalHours + '時間）';
-            document.getElementById('previewBox').style.display = 'block';
+            const work = normal + night;
+            const pay = Math.floor((normal * hourlyWage + night * lateNightWage) / 60 + 0.5);
+            $('previewPay').textContent = '¥' + pay.toLocaleString();
+            $('previewHours').textContent = '実働 ' + fmtH(work) + '時間 ／ 休憩 ' + off.size + '分（拘束 ' + fmtH(e - s) + '時間）';
+            $('previewBox').style.display = 'block';
+            if (half) { $('breakError').textContent = '休憩の開始と終了を両方入れてください'; $('breakError').hidden = false; }
+            else if (outside) { $('breakError').textContent = '休憩が勤務時間の外になっています'; $('breakError').hidden = false; }
         }
-        document.getElementById('startTime').addEventListener('change', calcPay);
-        document.getElementById('endTime').addEventListener('change', calcPay);
-        document.getElementById('breakMinutes').addEventListener('input', calcPay);
+        ['startTime', 'endTime', 'b1s', 'b1e', 'b2s', 'b2e'].forEach(id => {
+            $(id).addEventListener('change', calcPay);
+            $(id).addEventListener('input', calcPay);
+        });
+        $('addBreak').addEventListener('click', () => { $('break2Row').hidden = false; $('addBreak').hidden = true; });
     </script>
 </body>
 </html>

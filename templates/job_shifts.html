@@ -34,16 +34,17 @@
         .month-form button { background: white; border: 1px solid var(--border); padding: 8px 12px; border-radius: 8px; cursor: pointer; font-size: 0.85rem; }
         .clear-link { color: var(--sub); font-size: 0.8rem; text-decoration: none; }
         .table-wrap { background: white; border-radius: 14px; overflow: hidden; box-shadow: 0 1px 6px rgba(0,0,0,0.08); overflow-x: auto; }
-        table { width: 100%; border-collapse: collapse; min-width: 520px; }
+        table { width: 100%; border-collapse: collapse; min-width: 480px; }
         thead th { background: #1e1b4b; color: white; font-size: 0.75rem; font-weight: 600; padding: 10px 8px; text-align: center; white-space: nowrap; }
         tbody tr:nth-child(odd) { background: #f9fafb; }
         tbody tr:nth-child(even) { background: #ffffff; }
         tbody tr:hover { background: var(--accent-light); }
-        td { padding: 9px 8px; font-size: 0.82rem; text-align: center; border-bottom: 1px solid #f3f4f6; white-space: nowrap; color: #374151; }
+        td { padding: 9px 6px; font-size: 0.82rem; text-align: center; border-bottom: 1px solid #f3f4f6; white-space: nowrap; color: #374151; }
         td.date-cell { font-weight: 600; color: #1f2937; }
         td.sat { color: var(--sat); font-weight: 700; }
         td.sun { color: var(--sun); font-weight: 700; }
         td.pay-cell { font-weight: 700; color: var(--accent); }
+        td.break-cell { font-size: 0.75rem; line-height: 1.45; color: #6b7280; }
         td.work-cell { font-weight: 600; color: #059669; }
         td.memo-cell { font-size: 0.75rem; color: var(--sub); text-align: left; max-width: 100px; overflow: hidden; text-overflow: ellipsis; }
         tfoot td { background: #1e1b4b; color: white; font-weight: 700; font-size: 0.82rem; padding: 10px 8px; text-align: center; }
@@ -105,11 +106,11 @@
                     {% for s in shifts %}
                     {% set wd = s.weekday %}
                     <tr>
-                        <td class="date-cell">{{ s.date }}</td>
+                        <td class="date-cell">{{ s.date[5:7] }}/{{ s.date[8:10] }}</td>
                         <td class="{% if wd == '土' %}sat{% elif wd == '日' %}sun{% endif %}">{{ wd }}</td>
                         <td>{{ s.start_time }}</td>
                         <td>{{ s.end_time }}</td>
-                        <td>{% if s.break_minutes and s.break_minutes > 0 %}{{ s.break_minutes }}分{% else %}—{% endif %}</td>
+                        <td class="break-cell">{% if s.breaks %}{% for b in s.breaks %}<div>{{ b[0] }}〜{{ b[1] }}</div>{% endfor %}{% elif s.break_minutes and s.break_minutes > 0 %}{{ s.break_minutes }}分{% else %}—{% endif %}</td>
                         <td class="work-cell">{{ s.work_hours }}h</td>
                         <td class="pay-cell">¥{{ "{:,}".format(s.pay) }}</td>
                         <td class="memo-cell">{{ s.memo or '' }}</td>

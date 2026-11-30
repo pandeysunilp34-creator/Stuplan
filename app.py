@@ -66,6 +66,8 @@ def init_db():
         cursor.execute("""CREATE TABLE IF NOT EXISTS job_places (id SERIAL PRIMARY KEY, name TEXT NOT NULL, hourly_wage INTEGER NOT NULL DEFAULT 1000, late_night_wage INTEGER NOT NULL DEFAULT 1250, user_id INTEGER DEFAULT 1)""")
         cursor.execute("""CREATE TABLE IF NOT EXISTS job_shifts (id SERIAL PRIMARY KEY, job_place_id INTEGER NOT NULL, date TEXT NOT NULL, start_time TEXT NOT NULL, end_time TEXT NOT NULL, break_minutes INTEGER NOT NULL DEFAULT 0, memo TEXT DEFAULT '', user_id INTEGER DEFAULT 1)""")
         cursor.execute("""ALTER TABLE job_shifts ADD COLUMN IF NOT EXISTS break_minutes INTEGER NOT NULL DEFAULT 0""")
+        for col in ("break_start", "break_end", "break2_start", "break2_end"):
+            cursor.execute(f"ALTER TABLE job_shifts ADD COLUMN IF NOT EXISTS {col} TEXT DEFAULT ''")
         conn.commit()
         conn.close()
         print("PostgreSQLテーブル作成完了")
@@ -150,25 +152,73 @@ def get_notifications():
     conn.close()
     return rows
 
-def calc_pay(start_str, end_str, hourly_wage, late_night_wage):
+WEEKDAYS_JA = ["月", "火", "水", "木", "金", "土", "日"]
+
+def weekday_ja(date_str):
     try:
-        sh, sm = map(int, start_str.split(":"))
-        eh, em = map(int, end_str.split(":"))
-        start_min = sh * 60 + sm
-        end_min = eh * 60 + em
+        return WEEKDAYS_JA[date.fromisoformat(date_str).weekday()]
+    except Exception:
+        return ""
+
+def _to_min(t):
+    """'HH:MM' -> 分。空や不正なら None"""
+    try:
+        h, m = map(int, str(t).split(":"))
+        return h * 60 + m
+    except Exception:
+        return None
+
+def shift_breaks(s):
+    """シフトの休憩（開始, 終了）のリスト。入力されているものだけ"""
+    result = []
+    for a, b in (("break_start", "break_end"), ("break2_start", "break2_end")):
+        bs, be = (s.get(a) or ""), (s.get(b) or "")
+        if bs and be:
+            result.append((bs, be))
+    return result
+
+def calc_pay(start_str, end_str, hourly_wage, late_night_wage, break_minutes=0, breaks=None):
+    """給料を計算する。22:00〜翌5:00は深夜時給。
+    breaks（[(開始, 終了), ...]）があれば、その時間を1分ずつ正確に除外する。
+    breaks がない古いデータは break_minutes を勤務の最後から引く。
+    戻り値: (給料, 拘束時間, 実働時間)"""
+    try:
+        start_min = _to_min(start_str)
+        end_min = _to_min(end_str)
+        if start_min is None or end_min is None:
+            return 0, 0, 0
         if end_min <= start_min:
             end_min += 24 * 60
-        total_pay = 0
+        off = set()
+        for bs, be in (breaks or []):
+            b1, b2 = _to_min(bs), _to_min(be)
+            if b1 is None or b2 is None:
+                continue
+            if b1 < start_min:  # 日付をまたいだ後の休憩
+                b1 += 24 * 60
+            if b2 <= b1:
+                b2 += 24 * 60
+            off.update(range(max(b1, start_min), min(b2, end_min)))
+        if not off and break_minutes:
+            brk = max(0, int(break_minutes or 0))
+            off.update(range(max(start_min, end_min - brk), end_min))
+        normal_min = 0
+        night_min = 0
         for m in range(start_min, end_min):
+            if m in off:
+                continue
             hour = (m // 60) % 24
             if hour >= 22 or hour < 5:
-                total_pay += late_night_wage / 60
+                night_min += 1
             else:
-                total_pay += hourly_wage / 60
+                normal_min += 1
+        # 分を数えてから1回だけ掛け算（小数の誤差を防ぐ）。四捨五入
+        total_pay = int((normal_min * hourly_wage + night_min * late_night_wage) / 60 + 0.5)
+        work_min = normal_min + night_min
         total_hours = (end_min - start_min) / 60
-        return round(total_pay), round(total_hours, 2)
-    except:
-        return 0, 0
+        return total_pay, round(total_hours, 2), round(work_min / 60, 2)
+    except Exception:
+        return 0, 0, 0
 
 @app.route("/")
 def index():
@@ -493,9 +543,9 @@ def job_shifts(place_id):
         return redirect("/jobs")
     month_filter = request.args.get("month", "")
     if month_filter:
-        cursor.execute(f"SELECT * FROM job_shifts WHERE job_place_id={p} AND user_id={p} AND date LIKE {p} ORDER BY date DESC", (place_id, get_user_id(), f"{month_filter}%"))
+        cursor.execute(f"SELECT * FROM job_shifts WHERE job_place_id={p} AND user_id={p} AND date LIKE {p} ORDER BY date, start_time", (place_id, get_user_id(), f"{month_filter}%"))
     else:
-        cursor.execute(f"SELECT * FROM job_shifts WHERE job_place_id={p} AND user_id={p} ORDER BY date DESC", (place_id, get_user_id()))
+        cursor.execute(f"SELECT * FROM job_shifts WHERE job_place_id={p} AND user_id={p} ORDER BY date, start_time", (place_id, get_user_id()))
     raw_shifts = fetchall_as_dict(cursor)
     cursor.execute(f"SELECT DISTINCT LEFT(date,7) as ym FROM job_shifts WHERE job_place_id={p} AND user_id={p} ORDER BY ym DESC", (place_id, get_user_id()))
     month_rows = fetchall_as_dict(cursor)
@@ -504,14 +554,19 @@ def job_shifts(place_id):
     shifts = []
     total_pay = 0
     total_hours = 0
+    total_work_hours = 0
     for s in raw_shifts:
-        pay, hours = calc_pay(s["start_time"], s["end_time"], place["hourly_wage"], place["late_night_wage"])
+        s["breaks"] = shift_breaks(s)
+        pay, hours, work_hours = calc_pay(s["start_time"], s["end_time"], place["hourly_wage"], place["late_night_wage"], s.get("break_minutes", 0), s["breaks"])
         s["pay"] = pay
         s["hours"] = hours
+        s["work_hours"] = work_hours
+        s["weekday"] = weekday_ja(s["date"])
         total_pay += pay
         total_hours += hours
+        total_work_hours += work_hours
         shifts.append(s)
-    return render_template("job_shifts.html", place=place, shifts=shifts, months=months, current_month=month_filter, total_pay=total_pay, total_hours=round(total_hours, 2))
+    return render_template("job_shifts.html", place=place, shifts=shifts, months=months, current_month=month_filter, month_filter=month_filter, total_pay=total_pay, total_hours=round(total_hours, 2), total_work_hours=round(total_work_hours, 2))
 
 @app.route("/jobs/<int:place_id>/shifts/add", methods=["GET", "POST"])
 def add_job_shift(place_id):
@@ -528,9 +583,18 @@ def add_job_shift(place_id):
         start_time = request.form["start_time"]
         end_time = request.form["end_time"]
         memo = request.form.get("memo", "")
+        b = {k: (request.form.get(k, "") or "").strip() for k in ("break_start", "break_end", "break2_start", "break2_end")}
+        # 片方だけ入力された休憩は無視する
+        for a, e in (("break_start", "break_end"), ("break2_start", "break2_end")):
+            if not (_to_min(b[a]) is not None and _to_min(b[e]) is not None):
+                b[a] = b[e] = ""
+        _, total_h, work_h = calc_pay(start_time, end_time, 0, 0, 0, shift_breaks(b))
+        break_minutes = int(round((total_h - work_h) * 60))
         conn = get_db_connection()
         cursor = conn.cursor()
-        cursor.execute(f"INSERT INTO job_shifts (job_place_id, date, start_time, end_time, memo, user_id) VALUES ({ph(6)})", (place_id, date_val, start_time, end_time, memo, get_user_id()))
+        cursor.execute(
+            f"INSERT INTO job_shifts (job_place_id, date, start_time, end_time, break_minutes, break_start, break_end, break2_start, break2_end, memo, user_id) VALUES ({ph(11)})",
+            (place_id, date_val, start_time, end_time, break_minutes, b["break_start"], b["break_end"], b["break2_start"], b["break2_end"], memo, get_user_id()))
         conn.commit()
         conn.close()
         return redirect(f"/jobs/{place_id}/shifts")
@@ -565,9 +629,11 @@ def salary():
         pl = place_map.get(s["job_place_id"])
         if not pl:
             continue
-        pay, hours = calc_pay(s["start_time"], s["end_time"], pl["hourly_wage"], pl["late_night_wage"])
+        pay, _, hours = calc_pay(s["start_time"], s["end_time"], pl["hourly_wage"], pl["late_night_wage"], s.get("break_minutes", 0), shift_breaks(s))
         s["pay"] = pay
         s["hours"] = hours
+        s["work_hours"] = hours
+        s["weekday"] = weekday_ja(s["date"])
         s["place_name"] = pl["name"]
         grand_total_pay += pay
         grand_total_hours += hours
