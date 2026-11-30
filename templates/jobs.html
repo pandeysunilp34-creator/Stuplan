@@ -8,8 +8,8 @@
 </head>
 <body class="sp-body">
     <div class="sp-top">
-        <a href="/parttime">← アルバイト</a>
-        <h1>バイト先</h1>
+        <a href="/parttime">← シフト</a>
+        <h1>バイト先と時給</h1>
     </div>
     <div class="sp-wrap">
         <div class="sp-box">
@@ -19,10 +19,11 @@
                 <li>
                     <div>
                         <div><strong>{{ pl.name }}</strong></div>
-                        <div class="sp-muted">時給 {{ "{:,}".format(pl.hourly_wage) }}円 ／ 深夜 {{ "{:,}".format(pl.late_night_wage) }}円</div>
+                        <div class="sp-muted">時給 {{ "{:,}".format(pl.hourly_wage) }}円（深夜は25%増し）</div>
+                        {% for t in pl.rules_text %}<div class="sp-muted">・{{ t }}</div>{% endfor %}
                     </div>
                     <div class="sp-actions">
-                        <a href="/jobs/{{ pl.id }}/shifts" class="sp-btn">シフト</a>
+                        <a href="/jobs/{{ pl.id }}/shifts" class="sp-btn sp-light" style="white-space:nowrap;">シフト</a>
                     </div>
                 </li>
                 {% endfor %}

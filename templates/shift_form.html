@@ -1,0 +1,135 @@
+{% set v = form if form else (shift or {}) %}
+{% set cur_place = (v.job_place_id|int if v.job_place_id else (pre_place or places[0].id)) %}
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>StuPlan - {{ 'シフトを直す' if shift else 'シフトを追加' }}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <style>
+        .break-row { display: grid; grid-template-columns: 1fr auto 1fr; gap: 6px; align-items: center; margin-bottom: 8px; }
+        .break-row input { min-width: 0; }
+        .break-row[hidden] { display: none; }
+        .repeat-box { background: #f6f8f6; border-radius: 8px; padding: 10px; margin-top: 14px; }
+        .repeat-box label.inline { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 0.95rem; color: #222; }
+        .repeat-box label.inline input { width: auto; }
+        #preview { background: #f0f7f3; border-radius: 8px; padding: 12px; margin-top: 16px; }
+        .err { background: #fdecea; color: #b03a2e; border-radius: 8px; padding: 10px; margin-bottom: 12px; }
+        .danger-zone { display: flex; flex-direction: column; gap: 10px; margin-top: 4px; }
+    </style>
+</head>
+<body class="sp-body">
+    <div class="sp-top">
+        <a href="/parttime{% if v.date %}?month={{ v.date[:7] }}{% endif %}">← シフト</a>
+        <h1>{{ 'シフトを直す' if shift else 'シフトを追加' }}</h1>
+    </div>
+    <div class="sp-wrap">
+        {% if error %}<div class="err">{{ error }}</div>{% endif %}
+        <form method="POST" class="sp-box sp-form" id="shiftForm">
+            <label>バイト先</label>
+            <select name="job_place_id" id="place">
+                {% for pl in places %}
+                <option value="{{ pl.id }}" {% if pl.id == cur_place %}selected{% endif %}>{{ pl.name }}</option>
+                {% endfor %}
+            </select>
+            <p class="sp-muted" style="margin-top:4px;"><a href="/jobs/add" class="sp-link">＋ 新しいバイト先を登録</a></p>
+
+            <label>日付</label>
+            <input type="date" name="date" id="date" value="{{ v.date or today }}" required>
+
+            <div class="sp-row">
+                <div style="flex:1;">
+                    <label>出勤</label>
+                    <input type="time" name="start_time" id="start" value="{{ v.start_time or '' }}" required>
+                </div>
+                <div style="flex:1;">
+                    <label>退勤</label>
+                    <input type="time" name="end_time" id="end" value="{{ v.end_time or '' }}" required>
+                </div>
+            </div>
+
+            <label>休憩 <span class="sp-muted">（あとで入れてもOK）</span></label>
+            <div class="break-row">
+                <input type="time" name="break_start" id="b1s" value="{{ v.break_start or '' }}" aria-label="休憩 開始">
+                <span>〜</span>
+                <input type="time" name="break_end" id="b1e" value="{{ v.break_end or '' }}" aria-label="休憩 終了">
+            </div>
+            <div class="break-row" id="break2" {% if not v.break2_start %}hidden{% endif %}>
+                <input type="time" name="break2_start" id="b2s" value="{{ v.break2_start or '' }}" aria-label="休憩2 開始">
+                <span>〜</span>
+                <input type="time" name="break2_end" id="b2e" value="{{ v.break2_end or '' }}" aria-label="休憩2 終了">
+            </div>
+            {% if not v.break2_start %}<a href="#" class="sp-link" id="addBreak">＋ 休憩をもう1回</a>{% endif %}
+            {% if shift and shift.break_minutes and not shift.break_start %}
+            <p class="sp-muted">今の記録：休憩 {{ shift.break_minutes }}分（時刻を入れると、そちらで計算します）</p>
+            {% endif %}
+
+            <label>メモ <span class="sp-muted">（任意）</span></label>
+            <input type="text" name="memo" value="{{ v.memo or '' }}" placeholder="例：早番">
+
+            {% if not shift %}
+            <div class="repeat-box">
+                <label class="inline"><input type="checkbox" name="repeat" value="weekly" id="repeat" {% if v.repeat == 'weekly' %}checked{% endif %}> 毎週くり返す</label>
+                <div id="repeatUntil" {% if v.repeat != 'weekly' %}hidden{% endif %}>
+                    <label>いつまで</label>
+                    <input type="date" name="repeat_until" value="{{ v.repeat_until or repeat_until }}">
+                    <p class="sp-muted" style="margin-top:4px;">同じ曜日・同じ時間のシフトを、毎週まとめて入れます（あとで1日ずつ直せます）。</p>
+                </div>
+            </div>
+            {% endif %}
+
+            <div id="preview" hidden>
+                <div class="sp-muted">この日の給料</div>
+                <div class="sp-big" id="pvPay">0円</div>
+                <div class="sp-muted" id="pvInfo"></div>
+            </div>
+
+            <button type="submit" class="sp-btn sp-wide" style="margin-top:16px;">保存する</button>
+        </form>
+
+        {% if shift %}
+        <div class="sp-box danger-zone">
+            <a href="/parttime/delete/{{ shift.id }}" class="sp-del" onclick="return confirm('この日のシフトを削除しますか？')">この日のシフトを削除</a>
+            {% if shift.repeat_group %}
+            <a href="/parttime/delete_repeat/{{ shift.id }}" class="sp-del" onclick="return confirm('この日以降のくり返しシフトを全部削除しますか？')">この日以降のくり返しを全部削除</a>
+            {% endif %}
+        </div>
+        {% endif %}
+    </div>
+    {% include "_job_nav.html" %}
+    <script>
+        const $ = id => document.getElementById(id);
+        const ids = ['place', 'date', 'start', 'end', 'b1s', 'b1e', 'b2s', 'b2e'];
+        let timer = null;
+        function update() {
+            clearTimeout(timer);
+            timer = setTimeout(async () => {
+                if (!$('start').value || !$('end').value) { $('preview').hidden = true; return; }
+                try {
+                    const res = await fetch('/api/calc', {
+                        method: 'POST', headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            job_place_id: $('place').value, date: $('date').value,
+                            start_time: $('start').value, end_time: $('end').value,
+                            break_start: $('b1s').value, break_end: $('b1e').value,
+                            break2_start: $('b2s').value, break2_end: $('b2e').value
+                        })
+                    });
+                    const d = await res.json();
+                    if (!d.ok) return;
+                    $('pvPay').textContent = d.pay.toLocaleString() + '円';
+                    $('pvInfo').textContent = '実働 ' + d.work_hours + '時間' + (d.break_minutes ? ' ／ 休憩 ' + d.break_minutes + '分' : '');
+                    $('preview').hidden = false;
+                } catch (e) { /* 表示だけなので失敗しても保存はできる */ }
+            }, 250);
+        }
+        ids.forEach(id => { $(id).addEventListener('input', update); $(id).addEventListener('change', update); });
+        const add = $('addBreak');
+        if (add) add.addEventListener('click', e => { e.preventDefault(); $('break2').hidden = false; add.hidden = true; });
+        const rep = $('repeat');
+        if (rep) rep.addEventListener('change', () => { $('repeatUntil').hidden = !rep.checked; });
+        update();
+    </script>
+</body>
+</html>

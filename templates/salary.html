@@ -8,7 +8,7 @@
 </head>
 <body class="sp-body">
     <div class="sp-top">
-        <a href="/jobs">← バイト先</a>
+        <a href="/parttime?month={{ month }}">← シフト</a>
         <h1>給料</h1>
     </div>
     <div class="sp-wrap">
@@ -21,6 +21,7 @@
         <div class="sp-box">
             <div class="sp-muted">{{ month_name }}の給料（計算）</div>
             <div class="sp-big">{{ "{:,}".format(total_calc) }}円</div>
+            {% if show_done %}<div class="sp-muted">今日まで {{ "{:,}".format(total_done) }}円 ／ 予定も入れて {{ "{:,}".format(total_calc) }}円</div>{% endif %}
             {% if has_received %}
             <div class="sp-muted">もらった給料：<strong>{{ "{:,}".format(total_received) }}円</strong></div>
             {% endif %}

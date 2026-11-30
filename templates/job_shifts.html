@@ -21,13 +21,14 @@
         <div class="sp-box">
             <div class="sp-muted">この月の給料（計算）</div>
             <div class="sp-big">{{ "{:,}".format(total_pay) }}円</div>
-            <div class="sp-muted">{{ shifts|length }}日 ／ 実働 {{ total_work_hours }}時間 ／ 時給 {{ "{:,}".format(place.hourly_wage) }}円・深夜 {{ "{:,}".format(place.late_night_wage) }}円</div>
+            <div class="sp-muted">{{ shifts|length }}日 ／ 実働 {{ total_work_hours }}時間 ／ 時給 {{ "{:,}".format(place.hourly_wage) }}円</div>
+            {% for t in rules_text %}<div class="sp-muted">・{{ t }}</div>{% endfor %}
         </div>
 
         <a href="/jobs/{{ place.id }}/shifts/add" class="sp-btn sp-wide" style="margin-bottom:14px;">＋ シフトを追加</a>
 
         <div class="sp-box">
-            <h2>シフト一覧</h2>
+            <h2>シフト一覧 <span class="sp-muted">（日付をタップで修正）</span></h2>
             {% if shifts %}
             <div class="sp-table-wrap">
                 <table class="sp-table">
@@ -37,7 +38,7 @@
                     <tbody>
                         {% for s in shifts %}
                         <tr>
-                            <td>{{ s.date[5:7]|int }}/{{ s.date[8:10]|int }}
+                            <td><a href="/parttime/edit/{{ s.id }}" class="sp-link">{{ s.date[5:7]|int }}/{{ s.date[8:10]|int }}</a>
                                 <span class="{% if s.weekday == '土' %}sp-sat{% elif s.weekday == '日' %}sp-sun{% endif %}">({{ s.weekday }})</span>
                                 {% if s.memo %}<div class="sp-muted">{{ s.memo }}</div>{% endif %}
                             </td>

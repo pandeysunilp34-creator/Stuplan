@@ -69,6 +69,8 @@ def init_db():
         for col in ("break_start", "break_end", "break2_start", "break2_end"):
             cursor.execute(f"ALTER TABLE job_shifts ADD COLUMN IF NOT EXISTS {col} TEXT DEFAULT ''")
         cursor.execute("""CREATE TABLE IF NOT EXISTS salary_records (id SERIAL PRIMARY KEY, job_place_id INTEGER NOT NULL, month TEXT NOT NULL, amount INTEGER NOT NULL DEFAULT 0, memo TEXT DEFAULT '', user_id INTEGER DEFAULT 1)""")
+        cursor.execute("""CREATE TABLE IF NOT EXISTS job_wage_rules (id SERIAL PRIMARY KEY, job_place_id INTEGER NOT NULL, day_type TEXT NOT NULL DEFAULT 'all', start_time TEXT DEFAULT '', end_time TEXT DEFAULT '', wage INTEGER NOT NULL, user_id INTEGER DEFAULT 1)""")
+        cursor.execute("""ALTER TABLE job_shifts ADD COLUMN IF NOT EXISTS repeat_group TEXT DEFAULT ''""")
         conn.commit()
         conn.close()
         print("PostgreSQLテーブル作成完了")
@@ -126,11 +128,15 @@ def get_homework_by_id(homework_id):
     conn.close()
     return row
 
+# 他の画面（カレンダー・ダッシュボード等）用：シフトを parttime_jobs と同じ形で読む
+PT_SOURCE = '(SELECT js.id, js.date, js.start_time AS start, js.end_time AS "end", jp.name AS place, js.user_id FROM job_shifts js JOIN job_places jp ON jp.id = js.job_place_id) pt'
+
 def get_parttime_jobs():
     conn = get_db_connection()
     cursor = conn.cursor()
+    migrate_old_parttime(conn, cursor)   # ホームを開いたときにも古いデータを移す
     p = ph()
-    cursor.execute(f'SELECT * FROM parttime_jobs WHERE user_id = {p} ORDER BY date', (get_user_id(),))
+    cursor.execute(f'SELECT * FROM {PT_SOURCE} WHERE user_id = {p} ORDER BY date', (get_user_id(),))
     rows = fetchall_as_dict(cursor)
     conn.close()
     return rows
@@ -211,10 +217,86 @@ def get_salary_records(cursor, month=None, place_id=None):
     except Exception:
         return []
 
-def calc_pay(start_str, end_str, hourly_wage, late_night_wage, break_minutes=0, breaks=None):
-    """給料を計算する。22:00〜翌5:00は深夜時給。
-    breaks（[(開始, 終了), ...]）があれば、その時間を1分ずつ正確に除外する。
-    breaks がない古いデータは break_minutes を勤務の最後から引く。
+# ===== 時給のルール（時間帯・曜日・祝日） =====
+try:
+    import jpholiday
+except Exception:  # ライブラリがなくてもアプリは動くようにする
+    jpholiday = None
+
+from datetime import timedelta as _timedelta
+
+DAY_TYPES = [
+    ("all", "毎日"),
+    ("weekday", "平日"),
+    ("weekend", "土日"),
+    ("weekend_holiday", "土日祝"),
+    ("holiday", "祝日"),
+]
+DAY_TYPE_LABEL = dict(DAY_TYPES)
+# 数字が大きいほど優先（祝日 > 土日祝 > 土日 > 平日 > 毎日）
+DAY_TYPE_PRIORITY = {"all": 0, "weekday": 1, "weekend": 2, "weekend_holiday": 3, "holiday": 4}
+
+def is_holiday(d):
+    try:
+        return bool(jpholiday and jpholiday.is_holiday(d))
+    except Exception:
+        return False
+
+def day_matches(day_type, d):
+    hol = is_holiday(d)
+    wknd = d.weekday() >= 5
+    if day_type == "all":
+        return True
+    if day_type == "weekday":
+        return not wknd and not hol
+    if day_type == "weekend":
+        return wknd
+    if day_type == "weekend_holiday":
+        return wknd or hol
+    if day_type == "holiday":
+        return hol
+    return False
+
+def time_matches(rule, minute_of_day):
+    s, e = _to_min(rule.get("start_time")), _to_min(rule.get("end_time"))
+    if s is None or e is None or s == e:   # 時間が空 = 一日中
+        return True
+    if s < e:
+        return s <= minute_of_day < e
+    return minute_of_day >= s or minute_of_day < e   # 日付をまたぐ（例 22:00〜5:00）
+
+def rate_for(rules, base_wage, d, minute_of_day):
+    """その日・その時刻の時給（深夜割増の前）"""
+    best, best_key = None, None
+    for r in rules or []:
+        if day_matches(r.get("day_type", "all"), d) and time_matches(r, minute_of_day):
+            timed = 0 if (_to_min(r.get("start_time")) is None or r.get("start_time") == r.get("end_time")) else 1
+            key = (DAY_TYPE_PRIORITY.get(r.get("day_type", "all"), 0), timed, r.get("id") or 0)
+            if best_key is None or key > best_key:
+                best, best_key = r, key
+    return int(best["wage"]) if best else int(base_wage or 0)
+
+def load_wage_rules(cursor, place_id=None):
+    """{job_place_id: [ルール, ...]}"""
+    p = ph()
+    try:
+        if place_id:
+            cursor.execute(f"SELECT * FROM job_wage_rules WHERE user_id={p} AND job_place_id={p} ORDER BY id", (get_user_id(), place_id))
+        else:
+            cursor.execute(f"SELECT * FROM job_wage_rules WHERE user_id={p} ORDER BY id", (get_user_id(),))
+        rows = fetchall_as_dict(cursor)
+    except Exception:
+        rows = []
+    out = {}
+    for r in rows:
+        out.setdefault(r["job_place_id"], []).append(r)
+    return out
+
+def calc_pay(start_str, end_str, hourly_wage, late_night_wage, break_minutes=0, breaks=None, date_str=None, rules=None):
+    """給料を計算する。
+    - 時給は rules（時間帯・曜日・祝日）があればそれを使い、なければ基本の時給
+    - 22:00〜翌5:00は深夜割増（25%増し。登録した深夜時給の方が高ければそちら）
+    - breaks（[(開始, 終了), ...]）の時間は1分ずつ除外。古いデータは break_minutes を最後から引く
     戻り値: (給料, 拘束時間, 実働時間)"""
     try:
         start_min = _to_min(start_str)
@@ -236,23 +318,61 @@ def calc_pay(start_str, end_str, hourly_wage, late_night_wage, break_minutes=0, 
         if not off and break_minutes:
             brk = max(0, int(break_minutes or 0))
             off.update(range(max(start_min, end_min - brk), end_min))
-        normal_min = 0
-        night_min = 0
+        try:
+            base_day = date.fromisoformat(str(date_str)[:10]) if date_str else date.today()
+        except Exception:
+            base_day = date.today()
+        base = int(hourly_wage or 0)
+        late = int(late_night_wage or 0)
+        quarter_yen = 0   # 1分ごとの時給×4 を足す（小数の誤差を防ぐ）
+        work_min = 0
         for m in range(start_min, end_min):
             if m in off:
                 continue
-            hour = (m // 60) % 24
-            if hour >= 22 or hour < 5:
-                night_min += 1
+            work_min += 1
+            d = base_day + _timedelta(days=m // 1440)
+            mod = m % 1440
+            rate = rate_for(rules, base, d, mod)
+            if mod >= 22 * 60 or mod < 5 * 60:   # 深夜
+                night = rate * 5               # 25%増し（×4の単位で ×5）
+                if rate == base and late * 4 > night:
+                    night = late * 4
+                quarter_yen += night
             else:
-                normal_min += 1
-        # 分を数えてから1回だけ掛け算（小数の誤差を防ぐ）。四捨五入
-        total_pay = int((normal_min * hourly_wage + night_min * late_night_wage) / 60 + 0.5)
-        work_min = normal_min + night_min
+                quarter_yen += rate * 4
+        total_pay = (quarter_yen + 120) // 240   # ÷60分 ÷4、四捨五入
         total_hours = (end_min - start_min) / 60
         return total_pay, round(total_hours, 2), round(work_min / 60, 2)
     except Exception:
         return 0, 0, 0
+
+def shift_pay(s, place, rules_map):
+    """シフト1件の (給料, 拘束時間, 実働時間)"""
+    return calc_pay(s["start_time"], s["end_time"], place["hourly_wage"], place["late_night_wage"],
+                    s.get("break_minutes", 0), shift_breaks(s), s.get("date"), rules_map.get(place["id"], []))
+
+def wage_rules_text(rules):
+    """一覧に出す短い説明"""
+    out = []
+    for r in rules or []:
+        t = "一日中" if not r.get("start_time") or r.get("start_time") == r.get("end_time") else f'{r["start_time"]}〜{r["end_time"]}'
+        out.append(f'{DAY_TYPE_LABEL.get(r.get("day_type"), "毎日")} {t} {int(r["wage"]):,}円')
+    return out
+
+def parse_old_date(value, default_year=2026):
+    """古いPart-timeの日付を 'YYYY-MM-DD' にする（年がなければ default_year）"""
+    v = str(value or "").strip().split(" ")[0].replace("/", "-").replace(".", "-")
+    parts = [x for x in v.split("-") if x]
+    try:
+        if len(parts) == 3:
+            y, m, d = int(parts[0]), int(parts[1]), int(parts[2])
+        elif len(parts) == 2:
+            y, m, d = default_year, int(parts[0]), int(parts[1])
+        else:
+            return None
+        return date(y, m, d).isoformat()
+    except Exception:
+        return None
 
 @app.route("/")
 def index():
@@ -452,84 +572,290 @@ def delete_homework(homework_id):
     conn.close()
     return redirect("/homework")
 
+# ===================== アルバイト（シフト・バイト先・給料） =====================
+
+def get_places(cursor):
+    p = ph()
+    cursor.execute(f"SELECT * FROM job_places WHERE user_id={p} ORDER BY id", (get_user_id(),))
+    return fetchall_as_dict(cursor)
+
+def migrate_old_parttime(conn, cursor):
+    """古いPart-timeのデータ（parttime_jobs）を、シフト（job_shifts）に1回だけ移す"""
+    p = ph()
+    try:
+        cursor.execute(f'SELECT * FROM parttime_jobs WHERE user_id={p} ORDER BY id', (get_user_id(),))
+        old_rows = fetchall_as_dict(cursor)
+    except Exception:
+        return 0
+    if not old_rows:
+        return 0
+    places = {pl["name"].strip(): pl["id"] for pl in get_places(cursor)}
+    moved = 0
+    for r in old_rows:
+        d = parse_old_date(r.get("date"))
+        name = (r.get("place") or "").strip() or "バイト先"
+        if d and _to_min(r.get("start")) is not None and _to_min(r.get("end")) is not None:
+            if name not in places:
+                cursor.execute(f"INSERT INTO job_places (name, hourly_wage, late_night_wage, user_id) VALUES ({ph(4)})", (name, 1000, 1250, get_user_id()))
+                cursor.execute(f"SELECT id FROM job_places WHERE user_id={p} AND name={p} ORDER BY id DESC", (get_user_id(), name))
+                places[name] = fetchone_as_dict(cursor)["id"]
+            cursor.execute(
+                f"INSERT INTO job_shifts (job_place_id, date, start_time, end_time, break_minutes, break_start, break_end, break2_start, break2_end, memo, user_id, repeat_group) VALUES ({ph(12)})",
+                (places[name], d, r["start"], r["end"], 0, "", "", "", "", "", get_user_id(), ""))
+            moved += 1
+        cursor.execute(f"DELETE FROM parttime_jobs WHERE id={p} AND user_id={p}", (r["id"], get_user_id()))
+    conn.commit()
+    return moved
+
+def read_shift_form(form):
+    """フォームからシフトの値を読む。おかしければ (None, エラー文)"""
+    d = (form.get("date") or "").strip()
+    st = (form.get("start_time") or "").strip()
+    et = (form.get("end_time") or "").strip()
+    try:
+        date.fromisoformat(d)
+    except Exception:
+        return None, "日付を入れてください"
+    if _to_min(st) is None or _to_min(et) is None:
+        return None, "出勤と退勤の時間を入れてください"
+    b = {k: (form.get(k) or "").strip() for k in ("break_start", "break_end", "break2_start", "break2_end")}
+    for x, y in (("break_start", "break_end"), ("break2_start", "break2_end")):
+        if _to_min(b[x]) is None or _to_min(b[y]) is None:
+            b[x] = b[y] = ""
+    _, total_h, work_h = calc_pay(st, et, 0, 0, 0, shift_breaks(b))
+    return {"date": d, "start_time": st, "end_time": et, "memo": (form.get("memo") or "").strip(),
+            "break_minutes": int(round((total_h - work_h) * 60)), **b}, None
+
+def safe_back(value, default):
+    v = value or ""
+    return v if v.startswith("/") and not v.startswith("//") else default
+
+# ---------- シフト（Part-time） ----------
 @app.route("/parttime")
 def parttime():
-    lang = session.get("lang", "ja")
-    t = TRANSLATIONS.get(lang, TRANSLATIONS["ja"])
-    parttime_jobs = get_parttime_jobs()
-    return render_template("parttime.html", parttime_jobs=parttime_jobs, lang=lang, t=t)
+    month = month_or_today(request.args.get("month"))
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    migrate_old_parttime(conn, cursor)
+    places = get_places(cursor)
+    place_map = {pl["id"]: pl for pl in places}
+    rules = load_wage_rules(cursor)
+    p = ph()
+    cursor.execute(f"SELECT * FROM job_shifts WHERE user_id={p} AND date LIKE {p} ORDER BY date, start_time", (get_user_id(), f"{month}%"))
+    shifts = fetchall_as_dict(cursor)
+    conn.close()
+    today = date.today().isoformat()
+    total = 0
+    done = 0
+    hours = 0
+    rows = []
+    for s in shifts:
+        pl = place_map.get(s["job_place_id"])
+        if not pl:
+            continue
+        pay, _, work = shift_pay(s, pl, rules)
+        s.update({"pay": pay, "work_hours": work, "weekday": weekday_ja(s["date"]), "place_name": pl["name"],
+                  "breaks": shift_breaks(s), "future": s["date"] > today})
+        total += pay
+        hours += work
+        if s["date"] <= today:
+            done += pay
+        rows.append(s)
+    return render_template("parttime.html", shifts=rows, places=places, month=month, month_name=month_label(month),
+                           prev_month=shift_month(month, -1), next_month=shift_month(month, 1),
+                           total=total, done=done, hours=round(hours, 2), today=today)
+
+def _shift_form_page(shift=None, error=None, form=None):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    places = get_places(cursor)
+    conn.close()
+    if not places:
+        return redirect("/jobs/add?first=1")
+    pre_place = request.args.get("place", type=int)
+    return render_template("shift_form.html", shift=shift, places=places, error=error, form=form or {},
+                           pre_place=pre_place, today=date.today().isoformat(),
+                           repeat_until=(date.today() + _timedelta(days=90)).isoformat())
 
 @app.route("/parttime/add", methods=["GET", "POST"])
 def add_parttime():
-    lang = session.get("lang", "ja")
-    t = TRANSLATIONS.get(lang, TRANSLATIONS["ja"])
-    if request.method == "POST":
-        date_val = request.form["date"]
-        start = request.form["start"]
-        end = request.form["end"]
-        place = request.form["place"]
-        conn = get_db_connection()
-        cursor = conn.cursor()
-        cursor.execute(f'INSERT INTO parttime_jobs (date, start, "end", place, user_id) VALUES ({ph(5)})', (date_val, start, end, place, get_user_id()))
-        conn.commit()
-        conn.close()
-        return redirect("/parttime")
-    return render_template("add_parttime.html", lang=lang, t=t)
-
-@app.route("/parttime/edit/<int:job_id>", methods=["GET", "POST"])
-def edit_parttime(job_id):
-    lang = session.get("lang", "ja")
-    t = TRANSLATIONS.get(lang, TRANSLATIONS["ja"])
-    job = get_parttime_job_by_id(job_id)
-    if not job:
-        return redirect("/parttime")
-    if request.method == "POST":
-        date_val = request.form["date"]
-        start = request.form["start"]
-        end = request.form["end"]
-        place = request.form["place"]
-        conn = get_db_connection()
-        cursor = conn.cursor()
-        p = ph()
-        cursor.execute(f'UPDATE parttime_jobs SET date={p}, start={p}, "end"={p}, place={p} WHERE id={p} AND user_id={p}', (date_val, start, end, place, job_id, get_user_id()))
-        conn.commit()
-        conn.close()
-        return redirect("/parttime")
-    return render_template("edit_parttime.html", job=job, lang=lang, t=t)
-
-@app.route("/parttime/delete/<int:job_id>")
-def delete_parttime(job_id):
+    if request.method == "GET":
+        return _shift_form_page()
+    data, err = read_shift_form(request.form)
+    place_id = request.form.get("job_place_id", type=int)
     conn = get_db_connection()
     cursor = conn.cursor()
     p = ph()
-    cursor.execute(f'DELETE FROM parttime_jobs WHERE id={p} AND user_id={p}', (job_id, get_user_id()))
+    cursor.execute(f"SELECT id FROM job_places WHERE id={p} AND user_id={p}", (place_id, get_user_id()))
+    if not fetchone_as_dict(cursor):
+        err = err or "バイト先を選んでください"
+    if err:
+        conn.close()
+        return _shift_form_page(error=err, form=request.form)
+    # くり返し（毎週）
+    dates = [data["date"]]
+    group = ""
+    if request.form.get("repeat") == "weekly":
+        try:
+            until = date.fromisoformat(request.form.get("repeat_until") or "")
+        except Exception:
+            until = date.fromisoformat(data["date"]) + _timedelta(days=90)
+        first = date.fromisoformat(data["date"])
+        until = min(until, first + _timedelta(days=366))   # 最大1年
+        d = first + _timedelta(days=7)
+        while d <= until:
+            dates.append(d.isoformat())
+            d += _timedelta(days=7)
+        if len(dates) > 1:
+            import uuid
+            group = uuid.uuid4().hex[:12]
+    for d in dates:
+        cursor.execute(
+            f"INSERT INTO job_shifts (job_place_id, date, start_time, end_time, break_minutes, break_start, break_end, break2_start, break2_end, memo, user_id, repeat_group) VALUES ({ph(12)})",
+            (place_id, d, data["start_time"], data["end_time"], data["break_minutes"], data["break_start"], data["break_end"],
+             data["break2_start"], data["break2_end"], data["memo"], get_user_id(), group))
     conn.commit()
     conn.close()
-    return redirect("/parttime")
+    return redirect(f"/parttime?month={data['date'][:7]}")
 
+def _get_shift(cursor, shift_id):
+    p = ph()
+    cursor.execute(f"SELECT * FROM job_shifts WHERE id={p} AND user_id={p}", (shift_id, get_user_id()))
+    return fetchone_as_dict(cursor)
+
+@app.route("/parttime/edit/<int:shift_id>", methods=["GET", "POST"])
+def edit_parttime(shift_id):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    shift = _get_shift(cursor, shift_id)
+    if not shift:
+        conn.close()
+        return redirect("/parttime")
+    if request.method == "GET":
+        conn.close()
+        return _shift_form_page(shift=shift)
+    data, err = read_shift_form(request.form)
+    place_id = request.form.get("job_place_id", type=int)
+    p = ph()
+    cursor.execute(f"SELECT id FROM job_places WHERE id={p} AND user_id={p}", (place_id, get_user_id()))
+    if not fetchone_as_dict(cursor):
+        err = err or "バイト先を選んでください"
+    if err:
+        conn.close()
+        return _shift_form_page(shift=shift, error=err, form=request.form)
+    cursor.execute(
+        f"UPDATE job_shifts SET job_place_id={p}, date={p}, start_time={p}, end_time={p}, break_minutes={p}, break_start={p}, break_end={p}, break2_start={p}, break2_end={p}, memo={p} WHERE id={p} AND user_id={p}",
+        (place_id, data["date"], data["start_time"], data["end_time"], data["break_minutes"], data["break_start"], data["break_end"],
+         data["break2_start"], data["break2_end"], data["memo"], shift_id, get_user_id()))
+    conn.commit()
+    conn.close()
+    return redirect(f"/parttime?month={data['date'][:7]}")
+
+@app.route("/parttime/delete/<int:shift_id>")
+def delete_parttime(shift_id):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    shift = _get_shift(cursor, shift_id)
+    month = shift["date"][:7] if shift else ""
+    p = ph()
+    cursor.execute(f"DELETE FROM job_shifts WHERE id={p} AND user_id={p}", (shift_id, get_user_id()))
+    conn.commit()
+    conn.close()
+    return redirect(safe_back(request.args.get("back"), f"/parttime?month={month}"))
+
+@app.route("/parttime/delete_repeat/<int:shift_id>")
+def delete_parttime_repeat(shift_id):
+    """このシフトと、同じくり返しの「この日以降」をまとめて削除"""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    shift = _get_shift(cursor, shift_id)
+    if shift:
+        p = ph()
+        if shift.get("repeat_group"):
+            cursor.execute(f"DELETE FROM job_shifts WHERE user_id={p} AND repeat_group={p} AND date >= {p}", (get_user_id(), shift["repeat_group"], shift["date"]))
+        else:
+            cursor.execute(f"DELETE FROM job_shifts WHERE id={p} AND user_id={p}", (shift_id, get_user_id()))
+        conn.commit()
+    conn.close()
+    return redirect(f"/parttime?month={shift['date'][:7]}" if shift else "/parttime")
+
+@app.route("/api/calc", methods=["POST"])
+def api_calc():
+    """シフト入力中の「この日の給料」表示用"""
+    f = request.get_json(silent=True) or {}
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    p = ph()
+    cursor.execute(f"SELECT * FROM job_places WHERE id={p} AND user_id={p}", (f.get("job_place_id"), get_user_id()))
+    place = fetchone_as_dict(cursor)
+    rules = load_wage_rules(cursor, place["id"]) if place else {}
+    conn.close()
+    if not place:
+        return jsonify({"ok": False})
+    s = {k: (f.get(k) or "") for k in ("date", "start_time", "end_time", "break_start", "break_end", "break2_start", "break2_end")}
+    pay, total_h, work_h = shift_pay(s, place, rules)
+    return jsonify({"ok": True, "pay": pay, "work_hours": work_h, "total_hours": total_h, "break_minutes": int(round((total_h - work_h) * 60))})
+
+# ---------- バイト先 ----------
 @app.route("/jobs")
 def jobs():
     conn = get_db_connection()
     cursor = conn.cursor()
-    p = ph()
-    cursor.execute(f"SELECT * FROM job_places WHERE user_id={p} ORDER BY id", (get_user_id(),))
-    places = fetchall_as_dict(cursor)
+    places = get_places(cursor)
+    rules = load_wage_rules(cursor)
     conn.close()
+    for pl in places:
+        pl["rules_text"] = wage_rules_text(rules.get(pl["id"], []))
     return render_template("jobs.html", places=places)
+
+def _save_place_rules(cursor, place_id, form):
+    p = ph()
+    cursor.execute(f"DELETE FROM job_wage_rules WHERE job_place_id={p} AND user_id={p}", (place_id, get_user_id()))
+    if form.get("wage_mode") != "varies":
+        return
+    days = form.getlist("rule_day")
+    starts = form.getlist("rule_start")
+    ends = form.getlist("rule_end")
+    wages = form.getlist("rule_wage")
+    for i in range(min(len(days), len(starts), len(ends), len(wages))):
+        try:
+            w = int(str(wages[i]).replace(",", "").strip())
+        except ValueError:
+            continue
+        if w <= 0:
+            continue
+        day = days[i] if days[i] in DAY_TYPE_LABEL else "all"
+        s, e = starts[i].strip(), ends[i].strip()
+        if _to_min(s) is None or _to_min(e) is None:
+            s = e = ""     # 一日中
+        cursor.execute(f"INSERT INTO job_wage_rules (job_place_id, day_type, start_time, end_time, wage, user_id) VALUES ({ph(6)})",
+                       (place_id, day, s, e, w, get_user_id()))
+
+def _place_form_values(form):
+    name = (form.get("name") or "").strip()
+    try:
+        wage = int(str(form.get("hourly_wage", "")).replace(",", "").strip())
+    except ValueError:
+        wage = 0
+    return name, wage
 
 @app.route("/jobs/add", methods=["GET", "POST"])
 def add_job_place():
     if request.method == "POST":
-        name = request.form["name"]
-        hourly_wage = int(request.form["hourly_wage"])
-        late_night_wage = int(request.form["late_night_wage"])
+        name, wage = _place_form_values(request.form)
+        if not name or wage <= 0:
+            return render_template("add_job_place.html", place=None, rules=[], day_types=DAY_TYPES, error="名前と時給を入れてください")
         conn = get_db_connection()
         cursor = conn.cursor()
-        cursor.execute(f"INSERT INTO job_places (name, hourly_wage, late_night_wage, user_id) VALUES ({ph(4)})", (name, hourly_wage, late_night_wage, get_user_id()))
+        p = ph()
+        cursor.execute(f"INSERT INTO job_places (name, hourly_wage, late_night_wage, user_id) VALUES ({ph(4)})", (name, wage, -(-wage * 5 // 4), get_user_id()))
+        cursor.execute(f"SELECT id FROM job_places WHERE user_id={p} AND name={p} ORDER BY id DESC", (get_user_id(), name))
+        place_id = fetchone_as_dict(cursor)["id"]
+        _save_place_rules(cursor, place_id, request.form)
         conn.commit()
         conn.close()
-        return redirect("/jobs")
-    return render_template("add_job_place.html")
+        return redirect("/parttime/add" if request.args.get("first") else "/jobs")
+    return render_template("add_job_place.html", place=None, rules=[], day_types=DAY_TYPES, error=None)
 
 @app.route("/jobs/edit/<int:place_id>", methods=["GET", "POST"])
 def edit_job_place(place_id):
@@ -538,37 +864,38 @@ def edit_job_place(place_id):
     p = ph()
     cursor.execute(f"SELECT * FROM job_places WHERE id={p} AND user_id={p}", (place_id, get_user_id()))
     place = fetchone_as_dict(cursor)
-    conn.close()
     if not place:
+        conn.close()
         return redirect("/jobs")
     if request.method == "POST":
-        name = request.form["name"]
-        hourly_wage = int(request.form["hourly_wage"])
-        late_night_wage = int(request.form["late_night_wage"])
-        conn = get_db_connection()
-        cursor = conn.cursor()
-        p = ph()
-        cursor.execute(f"UPDATE job_places SET name={p}, hourly_wage={p}, late_night_wage={p} WHERE id={p} AND user_id={p}", (name, hourly_wage, late_night_wage, place_id, get_user_id()))
+        name, wage = _place_form_values(request.form)
+        if not name or wage <= 0:
+            rules = load_wage_rules(cursor, place_id).get(place_id, [])
+            conn.close()
+            return render_template("edit_job_place.html", place=place, rules=rules, day_types=DAY_TYPES, error="名前と時給を入れてください")
+        cursor.execute(f"UPDATE job_places SET name={p}, hourly_wage={p}, late_night_wage={p} WHERE id={p} AND user_id={p}",
+                       (name, wage, -(-wage * 5 // 4), place_id, get_user_id()))
+        _save_place_rules(cursor, place_id, request.form)
         conn.commit()
         conn.close()
         return redirect("/jobs")
-    return render_template("edit_job_place.html", place=place)
+    rules = load_wage_rules(cursor, place_id).get(place_id, [])
+    conn.close()
+    return render_template("edit_job_place.html", place=place, rules=rules, day_types=DAY_TYPES, error=None)
 
 @app.route("/jobs/delete/<int:place_id>")
 def delete_job_place(place_id):
     conn = get_db_connection()
     cursor = conn.cursor()
     p = ph()
-    cursor.execute(f"DELETE FROM job_shifts WHERE job_place_id={p} AND user_id={p}", (place_id, get_user_id()))
-    try:
-        cursor.execute(f"DELETE FROM salary_records WHERE job_place_id={p} AND user_id={p}", (place_id, get_user_id()))
-    except Exception:
-        pass
+    for table in ("job_shifts", "salary_records", "job_wage_rules"):
+        cursor.execute(f"DELETE FROM {table} WHERE job_place_id={p} AND user_id={p}", (place_id, get_user_id()))
     cursor.execute(f"DELETE FROM job_places WHERE id={p} AND user_id={p}", (place_id, get_user_id()))
     conn.commit()
     conn.close()
     return redirect("/jobs")
 
+# ---------- 会社ごとのシフト（月） ----------
 @app.route("/jobs/<int:place_id>/shifts")
 def job_shifts(place_id):
     month = month_or_today(request.args.get("month"))
@@ -582,122 +909,80 @@ def job_shifts(place_id):
         return redirect("/jobs")
     cursor.execute(f"SELECT * FROM job_shifts WHERE job_place_id={p} AND user_id={p} AND date LIKE {p} ORDER BY date, start_time", (place_id, get_user_id(), f"{month}%"))
     shifts = fetchall_as_dict(cursor)
+    rules = load_wage_rules(cursor, place_id)
     records = get_salary_records(cursor, month, place_id)
     conn.close()
     total_pay = 0
     total_work_hours = 0
     for s in shifts:
-        s["breaks"] = shift_breaks(s)
-        pay, _, work_hours = calc_pay(s["start_time"], s["end_time"], place["hourly_wage"], place["late_night_wage"], s.get("break_minutes", 0), s["breaks"])
-        s["pay"] = pay
-        s["work_hours"] = work_hours
-        s["weekday"] = weekday_ja(s["date"])
+        pay, _, work = shift_pay(s, place, rules)
+        s.update({"pay": pay, "work_hours": work, "weekday": weekday_ja(s["date"]), "breaks": shift_breaks(s)})
         total_pay += pay
-        total_work_hours += work_hours
-    received = records[0] if records else None
+        total_work_hours += work
     return render_template("job_shifts.html", place=place, shifts=shifts, month=month, month_name=month_label(month),
                            prev_month=shift_month(month, -1), next_month=shift_month(month, 1),
-                           total_pay=total_pay, total_work_hours=round(total_work_hours, 2), received=received)
+                           total_pay=total_pay, total_work_hours=round(total_work_hours, 2),
+                           received=records[0] if records else None,
+                           rules_text=wage_rules_text(rules.get(place_id, [])))
 
-@app.route("/jobs/<int:place_id>/shifts/add", methods=["GET", "POST"])
+@app.route("/jobs/<int:place_id>/shifts/add")
 def add_job_shift(place_id):
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    p = ph()
-    cursor.execute(f"SELECT * FROM job_places WHERE id={p} AND user_id={p}", (place_id, get_user_id()))
-    place = fetchone_as_dict(cursor)
-    conn.close()
-    if not place:
-        return redirect("/jobs")
-    if request.method == "POST":
-        date_val = request.form["date"]
-        start_time = request.form["start_time"]
-        end_time = request.form["end_time"]
-        memo = request.form.get("memo", "")
-        b = {k: (request.form.get(k, "") or "").strip() for k in ("break_start", "break_end", "break2_start", "break2_end")}
-        # 片方だけ入力された休憩は無視する
-        for a, e in (("break_start", "break_end"), ("break2_start", "break2_end")):
-            if not (_to_min(b[a]) is not None and _to_min(b[e]) is not None):
-                b[a] = b[e] = ""
-        _, total_h, work_h = calc_pay(start_time, end_time, 0, 0, 0, shift_breaks(b))
-        break_minutes = int(round((total_h - work_h) * 60))
-        conn = get_db_connection()
-        cursor = conn.cursor()
-        cursor.execute(
-            f"INSERT INTO job_shifts (job_place_id, date, start_time, end_time, break_minutes, break_start, break_end, break2_start, break2_end, memo, user_id) VALUES ({ph(11)})",
-            (place_id, date_val, start_time, end_time, break_minutes, b["break_start"], b["break_end"], b["break2_start"], b["break2_end"], memo, get_user_id()))
-        conn.commit()
-        conn.close()
-        return redirect(f"/jobs/{place_id}/shifts?month={date_val[:7]}")
-    return render_template("add_job_shift.html", place=place)
+    return redirect(f"/parttime/add?place={place_id}")
 
 @app.route("/jobs/<int:place_id>/shifts/delete/<int:shift_id>")
 def delete_job_shift(place_id, shift_id):
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    p = ph()
-    cursor.execute(f"DELETE FROM job_shifts WHERE id={p} AND user_id={p}", (shift_id, get_user_id()))
-    conn.commit()
-    conn.close()
-    return redirect(f"/jobs/{place_id}/shifts")
+    return redirect(f"/parttime/delete/{shift_id}?back=/jobs/{place_id}/shifts")
 
+# ---------- 給料 ----------
 @app.route("/salary")
 def salary():
     month = month_or_today(request.args.get("month"))
     conn = get_db_connection()
     cursor = conn.cursor()
-    p = ph()
-    cursor.execute(f"SELECT * FROM job_places WHERE user_id={p} ORDER BY id", (get_user_id(),))
-    places = fetchall_as_dict(cursor)
+    migrate_old_parttime(conn, cursor)
+    places = get_places(cursor)
     place_map = {pl["id"]: pl for pl in places}
+    rules = load_wage_rules(cursor)
+    p = ph()
     cursor.execute(f"SELECT * FROM job_shifts WHERE user_id={p}", (get_user_id(),))
     all_shifts = fetchall_as_dict(cursor)
     records = get_salary_records(cursor)
     conn.close()
-
-    # 月ごと・バイト先ごとの「計算した給料」
-    calc = {}    # (month, place_id) -> {"pay":, "hours":, "days":}
+    today = date.today().isoformat()
+    calc = {}    # (month, place_id) -> {"pay", "done", "hours", "days"}
     for s in all_shifts:
         pl = place_map.get(s["job_place_id"])
         if not pl or not s.get("date"):
             continue
-        pay, _, hours = calc_pay(s["start_time"], s["end_time"], pl["hourly_wage"], pl["late_night_wage"], s.get("break_minutes", 0), shift_breaks(s))
-        key = (s["date"][:7], pl["id"])
-        c = calc.setdefault(key, {"pay": 0, "hours": 0, "days": 0})
+        pay, _, hours = shift_pay(s, pl, rules)
+        c = calc.setdefault((s["date"][:7], pl["id"]), {"pay": 0, "done": 0, "hours": 0, "days": 0})
         c["pay"] += pay
         c["hours"] += hours
         c["days"] += 1
-    # 「もらった給料」
-    got = {}     # (month, place_id) -> record
-    for r in records:
-        got[(r["month"], r["job_place_id"])] = r
-
-    # 選んだ月の表
+        if s["date"] <= today:
+            c["done"] += pay
+    got = {(r["month"], r["job_place_id"]): r for r in records}
     rows = []
     for pl in places:
-        c = calc.get((month, pl["id"]), {"pay": 0, "hours": 0, "days": 0})
+        c = calc.get((month, pl["id"]), {"pay": 0, "done": 0, "hours": 0, "days": 0})
         r = got.get((month, pl["id"]))
         if c["days"] == 0 and r is None:
             continue
-        rows.append({"place": pl, "calc": c["pay"], "hours": round(c["hours"], 2), "days": c["days"],
+        rows.append({"place": pl, "calc": c["pay"], "done": c["done"], "hours": round(c["hours"], 2), "days": c["days"],
                      "received": r["amount"] if r else None, "record": r})
     total_calc = sum(r["calc"] for r in rows)
+    total_done = sum(r["done"] for r in rows)
     total_received = sum(r["received"] or 0 for r in rows)
     has_received = any(r["received"] is not None for r in rows)
-
-    # 月ごとの一覧
     months = sorted({k[0] for k in calc} | {k[0] for k in got}, reverse=True)
-    history = []
-    for m in months:
-        history.append({"month": m, "name": month_label(m),
-                        "calc": sum(v["pay"] for k, v in calc.items() if k[0] == m),
-                        "received": sum(v["amount"] for k, v in got.items() if k[0] == m),
-                        "has_received": any(k[0] == m for k in got)})
-
+    history = [{"month": m, "name": month_label(m),
+                "calc": sum(v["pay"] for k, v in calc.items() if k[0] == m),
+                "received": sum(v["amount"] for k, v in got.items() if k[0] == m),
+                "has_received": any(k[0] == m for k in got)} for m in months]
     return render_template("salary.html", month=month, month_name=month_label(month),
                            prev_month=shift_month(month, -1), next_month=shift_month(month, 1),
-                           rows=rows, total_calc=total_calc, total_received=total_received, has_received=has_received,
-                           places=places, history=history)
+                           rows=rows, total_calc=total_calc, total_done=total_done, show_done=(total_done != total_calc),
+                           total_received=total_received, has_received=has_received, places=places, history=history)
 
 @app.route("/salary/record", methods=["POST"])
 def save_salary_record():
@@ -787,7 +1072,7 @@ def calendar_view():
     month_str = f"{year}-{month:02d}"
     cursor.execute(f"SELECT deadline, task, subject FROM homeworks WHERE deadline LIKE {ph()} AND user_id = {p}", (f"{month_str}%", uid))
     homework_rows = fetchall_as_dict(cursor)
-    cursor.execute(f"SELECT * FROM parttime_jobs WHERE user_id = {p}", (uid,))
+    cursor.execute(f"SELECT * FROM {PT_SOURCE} WHERE user_id = {p}", (uid,))
     parttime_rows = fetchall_as_dict(cursor)
     conn.close()
     events = {}
@@ -799,16 +1084,10 @@ def calendar_view():
                 events[d] = []
             events[d].append({"type": "homework", "text": f"📝{row['subject']}"})
     for row in parttime_rows:
-        try:
-            parts = row["date"].split(" ")[0].split("/")
-            if len(parts) == 2:
-                p_month, p_day = int(parts[0]), int(parts[1])
-                if p_month == month:
-                    if p_day not in events:
-                        events[p_day] = []
-                    events[p_day].append({"type": "parttime", "text": f"💼{row['place']}"})
-        except:
-            pass
+        d_iso = parse_old_date(row.get("date"))
+        if d_iso and d_iso[:7] == month_str:
+            p_day = int(d_iso[8:10])
+            events.setdefault(p_day, []).append({"type": "parttime", "text": f"💼{row['place']}"})
     lang = session.get("lang", "ja")
     t = TRANSLATIONS[lang]
     return render_template("calendar.html", year=year, month=month, cal=cal, events=events, today=today, prev_year=prev_year, prev_month=prev_month, next_year=next_year, next_month=next_month, t=t)
@@ -837,7 +1116,7 @@ def dashboard():
     recent_notifications = fetchall_as_dict(cursor)
     parttime_count = 0
     total_hours = 0
-    cursor.execute(f'SELECT start, "end" FROM parttime_jobs WHERE user_id = {p}', (uid,))
+    cursor.execute(f'SELECT start, "end" FROM {PT_SOURCE} WHERE user_id = {p}', (uid,))
     for row in cursor.fetchall():
         try:
             start_h, start_m = map(int, row[0].split(":"))
@@ -885,7 +1164,7 @@ def graph():
     homework_undone = cursor.fetchone()[0]
     cursor.execute(f"SELECT COUNT(*) FROM homeworks WHERE done = 0 AND deadline < {p} AND user_id = {p}", (today, uid))
     homework_overdue = cursor.fetchone()[0]
-    cursor.execute(f'SELECT date, start, "end", place FROM parttime_jobs WHERE user_id = {p} ORDER BY date', (uid,))
+    cursor.execute(f'SELECT date, start, "end", place FROM {PT_SOURCE} WHERE user_id = {p} ORDER BY date', (uid,))
     parttime_rows = cursor.fetchall()
     conn.close()
     parttime_labels = []
@@ -937,7 +1216,7 @@ def ai():
     if undone_count >= 3:
         suggestions.append({"level": "warning", "icon": "📚", "message": f"未完了の宿題が{undone_count}件あります。優先順位をつけて取り組みましょう。"})
     total_hours = 0
-    cursor.execute(f'SELECT start, "end" FROM parttime_jobs WHERE user_id = {p}', (uid,))
+    cursor.execute(f'SELECT start, "end" FROM {PT_SOURCE} WHERE user_id = {p}', (uid,))
     for row in cursor.fetchall():
         try:
             start_h, start_m = map(int, row[0].split(":"))
@@ -986,7 +1265,7 @@ def profile():
     schedule_count = cursor.fetchone()[0]
     cursor.execute(f"SELECT COUNT(*) FROM homeworks WHERE user_id = {p}", (uid,))
     homework_count = cursor.fetchone()[0]
-    cursor.execute(f"SELECT COUNT(*) FROM parttime_jobs WHERE user_id = {p}", (uid,))
+    cursor.execute(f"SELECT COUNT(*) FROM {PT_SOURCE} WHERE user_id = {p}", (uid,))
     parttime_count = cursor.fetchone()[0]
     conn.close()
     lang = session.get("lang", "ja")
@@ -1010,7 +1289,7 @@ def change_password():
     schedule_count = cursor.fetchone()[0]
     cursor.execute(f"SELECT COUNT(*) FROM homeworks WHERE user_id = {p}", (uid,))
     homework_count = cursor.fetchone()[0]
-    cursor.execute(f"SELECT COUNT(*) FROM parttime_jobs WHERE user_id = {p}", (uid,))
+    cursor.execute(f"SELECT COUNT(*) FROM {PT_SOURCE} WHERE user_id = {p}", (uid,))
     parttime_count = cursor.fetchone()[0]
     if not check_password_hash(user["password"], current_password):
         conn.close()

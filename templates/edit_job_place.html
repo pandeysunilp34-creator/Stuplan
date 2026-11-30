@@ -12,23 +12,8 @@
         <h1>バイト先を編集</h1>
     </div>
     <div class="sp-wrap">
-        <form method="POST" class="sp-box sp-form">
-            <label>名前</label>
-            <input type="text" name="name" value="{{ place.name }}" placeholder="例：ローソン" required>
-            <label>時給（円）</label>
-            <input type="number" name="hourly_wage" id="hourlyWage" value="{{ place.hourly_wage }}" min="1" max="10000" required>
-            <label>深夜の時給（円）　<span class="sp-muted">22:00〜翌5:00</span></label>
-            <input type="number" name="late_night_wage" id="lateNightWage" value="{{ place.late_night_wage }}" min="1" max="15000" required>
-            <p class="sp-muted" style="margin-top:6px;">時給を入れると、深夜の時給（1.25倍）が自動で入ります。</p>
-            <button type="submit" class="sp-btn sp-wide" style="margin-top:16px;">保存する</button>
-        </form>
+        {% include "_job_place_form.html" %}
     </div>
     {% include "_job_nav.html" %}
-    <script>
-        document.getElementById('hourlyWage').addEventListener('input', function () {
-            const v = parseInt(this.value, 10);
-            if (v > 0) document.getElementById('lateNightWage').value = Math.ceil(v * 1.25);
-        });
-    </script>
 </body>
 </html>
