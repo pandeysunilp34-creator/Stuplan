@@ -53,7 +53,7 @@
     </div>
 
     <div id="rulesBox" {% if not rules %}hidden{% endif %}>
-        <p class="sp-muted" style="margin-top:10px;">基本と違う時給の時間を足してください。時間を空にすると「一日中」になります。</p>
+        <p class="sp-muted" style="margin-top:10px;">基本と違う時給の時間を足してください。時間を空にすると「一日中」になります。<br>「＋○円プラス」は、その時の時給に足します（例：土日祝 ＋50円）。</p>
         <div id="rules">
             {% for r in (rules or [none]) %}
             <div class="rule">
@@ -67,8 +67,15 @@
                         </select>
                     </div>
                     <div>
-                        <label>時給（円）</label>
-                        <input type="number" name="rule_wage" min="1" inputmode="numeric" value="{{ r.wage if r else '' }}" placeholder="例：1200">
+                        <label>決め方</label>
+                        <select name="rule_type" class="rule-type">
+                            <option value="set" {% if not r or r.rule_type != 'plus' %}selected{% endif %}>この時給にする</option>
+                            <option value="plus" {% if r and r.rule_type == 'plus' %}selected{% endif %}>＋○円プラス</option>
+                        </select>
+                    </div>
+                    <div class="full">
+                        <label class="wage-label">{% if r and r.rule_type == 'plus' %}プラスする金額（円）{% else %}時給（円）{% endif %}</label>
+                        <input type="number" name="rule_wage" min="1" inputmode="numeric" value="{{ r.wage if r else '' }}" placeholder="{% if r and r.rule_type == 'plus' %}例：50{% else %}例：1200{% endif %}">
                     </div>
                     <div class="full">
                         <label>時間 <span class="sp-muted">（空なら一日中）</span></label>
@@ -84,7 +91,7 @@
             {% endfor %}
         </div>
         <button type="button" class="sp-btn sp-light sp-wide" id="addRule" style="margin-top:10px;">＋ 時給の行を追加</button>
-        <p class="sp-muted" style="margin-top:8px;">重なったときは「祝日 → 土日祝 → 土日 → 平日 → 毎日」の順で優先します。</p>
+        <p class="sp-muted" style="margin-top:8px;">重なったときは「祝日 → 土日祝 → 土日 → 平日 → 毎日」の順で優先します。「この時給にする」と「＋○円プラス」は一緒に使えます。</p>
     </div>
 
     <button type="submit" class="sp-btn sp-wide" style="margin-top:18px;">保存する</button>
@@ -96,7 +103,13 @@
         document.querySelectorAll('input[name=wage_mode]').forEach(r => r.addEventListener('change', () => {
             box.hidden = document.querySelector('input[name=wage_mode]:checked').value !== 'varies';
         }));
+        function syncType(row) {
+            const plus = row.querySelector('.rule-type').value === 'plus';
+            row.querySelector('.wage-label').textContent = plus ? 'プラスする金額（円）' : '時給（円）';
+            row.querySelector('input[name=rule_wage]').placeholder = plus ? '例：50' : '例：1200';
+        }
         function wire(row) {
+            row.querySelector('.rule-type').addEventListener('change', () => syncType(row));
             row.querySelector('.rule-del').addEventListener('click', () => {
                 if (list.children.length > 1) row.remove();
                 else row.querySelectorAll('input').forEach(i => i.value = '');
@@ -106,9 +119,10 @@
         document.getElementById('addRule').addEventListener('click', () => {
             const row = list.firstElementChild.cloneNode(true);
             row.querySelectorAll('input').forEach(i => i.value = '');
-            row.querySelector('select').selectedIndex = 0;
+            row.querySelectorAll('select').forEach(x => x.selectedIndex = 0);
             list.appendChild(row);
             wire(row);
+            syncType(row);
         });
     })();
 </script>

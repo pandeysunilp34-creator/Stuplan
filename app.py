@@ -71,6 +71,7 @@ def init_db():
         cursor.execute("""CREATE TABLE IF NOT EXISTS salary_records (id SERIAL PRIMARY KEY, job_place_id INTEGER NOT NULL, month TEXT NOT NULL, amount INTEGER NOT NULL DEFAULT 0, memo TEXT DEFAULT '', user_id INTEGER DEFAULT 1)""")
         cursor.execute("""CREATE TABLE IF NOT EXISTS job_wage_rules (id SERIAL PRIMARY KEY, job_place_id INTEGER NOT NULL, day_type TEXT NOT NULL DEFAULT 'all', start_time TEXT DEFAULT '', end_time TEXT DEFAULT '', wage INTEGER NOT NULL, user_id INTEGER DEFAULT 1)""")
         cursor.execute("""ALTER TABLE job_shifts ADD COLUMN IF NOT EXISTS repeat_group TEXT DEFAULT ''""")
+        cursor.execute("""ALTER TABLE job_wage_rules ADD COLUMN IF NOT EXISTS rule_type TEXT NOT NULL DEFAULT 'set'""")
         cursor.execute("""ALTER TABLE job_places ADD COLUMN IF NOT EXISTS closing_day INTEGER NOT NULL DEFAULT 0""")
         cursor.execute("""ALTER TABLE job_places ADD COLUMN IF NOT EXISTS pay_month_offset INTEGER NOT NULL DEFAULT 1""")
         cursor.execute("""ALTER TABLE job_places ADD COLUMN IF NOT EXISTS pay_day INTEGER NOT NULL DEFAULT 25""")
@@ -320,15 +321,21 @@ def time_matches(rule, minute_of_day):
     return minute_of_day >= s or minute_of_day < e   # 日付をまたぐ（例 22:00〜5:00）
 
 def rate_for(rules, base_wage, d, minute_of_day):
-    """その日・その時刻の時給（深夜割増の前）"""
-    best, best_key = None, None
+    """その日・その時刻の時給（深夜割増の前）
+    - 「○円にする」の行：当てはまる中で優先度がいちばん高い1つ（なければ基本の時給）
+    - 「○円プラス」の行：当てはまる中で優先度がいちばん高い1つを、上の時給に足す"""
+    best = {"set": (None, None), "plus": (None, None)}
     for r in rules or []:
         if day_matches(r.get("day_type", "all"), d) and time_matches(r, minute_of_day):
+            kind = "plus" if r.get("rule_type") == "plus" else "set"
             timed = 0 if (_to_min(r.get("start_time")) is None or r.get("start_time") == r.get("end_time")) else 1
             key = (DAY_TYPE_PRIORITY.get(r.get("day_type", "all"), 0), timed, r.get("id") or 0)
-            if best_key is None or key > best_key:
-                best, best_key = r, key
-    return int(best["wage"]) if best else int(base_wage or 0)
+            if best[kind][1] is None or key > best[kind][1]:
+                best[kind] = (r, key)
+    rate = int(best["set"][0]["wage"]) if best["set"][0] else int(base_wage or 0)
+    if best["plus"][0]:
+        rate += int(best["plus"][0]["wage"])
+    return rate
 
 def load_wage_rules(cursor, place_id=None):
     """{job_place_id: [ルール, ...]}"""
@@ -410,7 +417,8 @@ def wage_rules_text(rules):
     out = []
     for r in rules or []:
         t = "一日中" if not r.get("start_time") or r.get("start_time") == r.get("end_time") else f'{r["start_time"]}〜{r["end_time"]}'
-        out.append(f'{DAY_TYPE_LABEL.get(r.get("day_type"), "毎日")} {t} {int(r["wage"]):,}円')
+        amount = f'+{int(r["wage"]):,}円' if r.get("rule_type") == "plus" else f'{int(r["wage"]):,}円'
+        out.append(f'{DAY_TYPE_LABEL.get(r.get("day_type"), "毎日")} {t} {amount}')
     return out
 
 def parse_old_date(value, default_year=2026):
@@ -871,6 +879,7 @@ def _save_place_rules(cursor, place_id, form):
     starts = form.getlist("rule_start")
     ends = form.getlist("rule_end")
     wages = form.getlist("rule_wage")
+    types = form.getlist("rule_type")
     for i in range(min(len(days), len(starts), len(ends), len(wages))):
         try:
             w = int(str(wages[i]).replace(",", "").strip())
@@ -882,8 +891,9 @@ def _save_place_rules(cursor, place_id, form):
         s, e = starts[i].strip(), ends[i].strip()
         if _to_min(s) is None or _to_min(e) is None:
             s = e = ""     # 一日中
-        cursor.execute(f"INSERT INTO job_wage_rules (job_place_id, day_type, start_time, end_time, wage, user_id) VALUES ({ph(6)})",
-                       (place_id, day, s, e, w, get_user_id()))
+        kind = "plus" if i < len(types) and types[i] == "plus" else "set"
+        cursor.execute(f"INSERT INTO job_wage_rules (job_place_id, day_type, start_time, end_time, wage, user_id, rule_type) VALUES ({ph(7)})",
+                       (place_id, day, s, e, w, get_user_id(), kind))
 
 def _place_form_values(form):
     name = (form.get("name") or "").strip()
