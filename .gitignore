@@ -1,0 +1,9 @@
+# Pythonが自動で作るファイル
+__pycache__/
+*.pyc
+# Macが自動で作るファイル
+.DS_Store
+# ローカル用のデータベース（本番はSupabase）
+*.db
+# 秘密の設定
+.env

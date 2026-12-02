@@ -8,10 +8,17 @@ import calendar
 from translations import TRANSLATIONS
 
 VAPID_PUBLIC_KEY = os.environ.get("VAPID_PUBLIC_KEY", "BM9aWYi531OzMEIxdcb_AO4rXbPm-jl8jOiB9mLTaRNsmt2Dg-xMnPRCz8dV5OMG4OWE5-A0DmKCVJ-ebLkKDr8")
-VAPID_PRIVATE_KEY = os.environ.get("VAPID_PRIVATE_KEY", "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQghwa-QIN7hzG-P-HRG8Op7B4aESMiY2BxFmjc2os_fkahRANCAATPWlmIud9TszBCMXXG_wDuK12z5vo5fIzogfZi02kTbJrdg4PsTJz0Qs_HVeTjBuDlhOfgNA5iglSfnmy5Cg6_")
+VAPID_PRIVATE_KEY = os.environ.get("VAPID_PRIVATE_KEY", "")  # 秘密鍵はRenderの環境変数だけに置く
 VAPID_CLAIMS = {"sub": "mailto:stuplan@example.com"}
 app = Flask(__name__)
-app.secret_key = "stuplan_secret_key_2026"
+# ログイン（セッション）用の秘密キーは Render の環境変数 SECRET_KEY に置く。
+# 設定されていないときは起動のたびに作る（その場合、再起動でログアウトされる）
+_secret = os.environ.get("SECRET_KEY")
+if not _secret:
+    import secrets as _secrets
+    _secret = _secrets.token_hex(32)
+    print("WARNING: SECRET_KEY が設定されていません。Render の Environment に追加してください。")
+app.secret_key = _secret
 
 DATABASE_URL = os.environ.get("DATABASE_URL")
 
