@@ -22,7 +22,12 @@
         .home-card-badge.blue{background:#1a73e8}
         .home-card-badge.purple{background:#5B2D8E}
         .home-card-badge.orange{background:#e67e22}
-        @media(max-width:400px){.home-grid{grid-template-columns:1fr;padding:12px}}
+        .today-box{max-width:700px;margin:16px auto 0;background:#fff;border-radius:14px;padding:14px 16px;box-shadow:0 2px 8px rgba(0,0,0,.08);margin-left:max(16px,calc((100% - 700px)/2));margin-right:max(16px,calc((100% - 700px)/2))}
+        .today-head{font-weight:bold;color:#2e8b57;margin-bottom:6px}
+        .today-row{display:block;padding:6px 0;color:#1a1a1a;text-decoration:none;border-top:1px solid #f0f0f0;font-size:.95rem}
+        .today-row:first-of-type{border-top:none}
+        .today-row.muted{color:#999}
+        @media(max-width:400px){.home-grid{gap:10px;padding:12px}.home-card{padding:12px}}
     </style>
 </head>
 <body style="background:#f4f7f4;min-height:100vh;">
@@ -36,72 +41,79 @@
         </div>
         {% endif %}
     </div>
+    <div class="today-box">
+        <div class="today-head">{% if lang == 'en' %}Today{% else %}今日{% endif %} {{ today.month }}/{{ today.day }}{% if lang != 'en' %}({{ weekday }}){% endif %}</div>
+        {% for sft in today_shifts %}
+        <a href="/parttime" class="today-row">💼 {{ sft.place }} {{ sft.start }}〜{{ sft.end }}</a>
+        {% else %}
+        <div class="today-row muted">💼 {% if lang == 'en' %}No shift today{% else %}今日のシフトはありません{% endif %}</div>
+        {% endfor %}
+        <a href="/homework" class="today-row{% if not homework_due %} muted{% endif %}">📝 {% if lang == 'en' %}Homework due: {{ homework_due }}{% else %}今日までの宿題 {{ homework_due }}件{% endif %}</a>
+        {% if next_pay %}
+        <a href="/salary?month={{ next_pay.pay_month }}" class="today-row">💴 {% if lang == 'en' %}Next payday {{ next_pay.payday.month }}/{{ next_pay.payday.day }}: ¥{{ '{:,}'.format(next_pay.amount) }}{% else %}次の給料日 {{ next_pay.payday.month }}/{{ next_pay.payday.day }}　予定 {{ '{:,}'.format(next_pay.amount) }}円{% endif %}</a>
+        {% endif %}
+    </div>
     <div class="home-grid">
+        <a href="/parttime" class="home-card">
+            <div class="home-card-icon">💼</div>
+            <div class="home-card-title">{% if lang == 'en' %}Shifts{% else %}シフト{% endif %}</div>
+            <div class="home-card-desc">{% if lang == 'en' %}Part-time shifts{% else %}バイトのシフト{% endif %}</div>
+            <span class="home-card-badge blue">{% if lang == 'en' %}{{ month_shift_count }} this month{% else %}今月 {{ month_shift_count }}件{% endif %}</span>
+        </a>
+        <a href="/salary" class="home-card">
+            <div class="home-card-icon">💴</div>
+            <div class="home-card-title">{% if lang == 'en' %}Salary{% else %}給料{% endif %}</div>
+            <div class="home-card-desc">{% if lang == 'en' %}Pay by payday{% else %}給料日ごとの給料{% endif %}</div>
+            <span class="home-card-badge">{% if next_pay %}{% if lang == 'en' %}Next {{ next_pay.payday.month }}/{{ next_pay.payday.day }}{% else %}{{ next_pay.payday.month }}/{{ next_pay.payday.day }} 予定{% endif %}{% else %}—{% endif %}</span>
+        </a>
+        <a href="/money" class="home-card">
+            <div class="home-card-icon">💰</div>
+            <div class="home-card-title">{% if lang == 'en' %}Income{% else %}お金{% endif %}</div>
+            <div class="home-card-desc">{% if lang == 'en' %}This month's income{% else %}今月の収入{% endif %}</div>
+            <span class="home-card-badge">{{ '{:,}'.format(month_income) }}{% if lang == 'en' %}{% else %}円{% endif %}</span>
+        </a>
         <a href="/schedule" class="home-card">
             <div class="home-card-icon">📅</div>
-            <div class="home-card-title">{% if lang == 'en' %}Schedule{% elif lang == 'np' %}तालिका{% else %}Schedule{% endif %}</div>
-            <div class="home-card-desc">{% if lang == 'en' %}Today's schedule{% elif lang == 'np' %}आजको तालिका{% else %}今日の予定{% endif %}</div>
-            <span class="home-card-badge">{{ schedule_count }}{% if lang == 'en' %} items{% elif lang == 'np' %} वटा{% else %}件{% endif %}</span>
+            <div class="home-card-title">Schedule</div>
+            <div class="home-card-desc">{% if lang == 'en' %}Today's schedule{% else %}今日の予定{% endif %}</div>
+            <span class="home-card-badge">{{ schedule_count }}{% if lang == 'en' %} items{% else %}件{% endif %}</span>
         </a>
         <a href="/homework" class="home-card">
             <div class="home-card-icon">📝</div>
             <div class="home-card-title">Homework</div>
-            <div class="home-card-desc">{% if lang == 'en' %}Homework list{% elif lang == 'np' %}गृहकार्य{% else %}宿題一覧{% endif %}</div>
-            <span class="home-card-badge {% if homework_count > 0 %}red{% endif %}">{% if lang == 'en' %}Pending {% elif lang == 'np' %}बाँकी {% else %}未完了 {% endif %}{{ homework_count }}{% if lang == 'en' %}{% elif lang == 'np' %} वटा{% else %}件{% endif %}</span>
-        </a>
-        <a href="/parttime" class="home-card">
-            <div class="home-card-icon">💼</div>
-            <div class="home-card-title">Part-time Job</div>
-            <div class="home-card-desc">{% if lang == 'en' %}Shift schedule{% elif lang == 'np' %}काम{% else %}シフト{% endif %}</div>
-            <span class="home-card-badge blue">{{ parttime_count }}{% if lang == 'en' %} items{% elif lang == 'np' %} वटा{% else %}件{% endif %}</span>
-        </a>
-        <a href="/notification" class="home-card">
-            <div class="home-card-icon">🔔</div>
-            <div class="home-card-title">Notification</div>
-            <div class="home-card-desc">{% if lang == 'en' %}Notifications{% elif lang == 'np' %}सूचना{% else %}通知{% endif %}</div>
-            <span class="home-card-badge orange">{{ notification_count }}{% if lang == 'en' %} items{% elif lang == 'np' %} वटा{% else %}件{% endif %}</span>
+            <div class="home-card-desc">{% if lang == 'en' %}Homework list{% else %}宿題一覧{% endif %}</div>
+            <span class="home-card-badge {% if homework_count > 0 %}red{% endif %}">{% if lang == 'en' %}Pending {{ homework_count }}{% else %}未完了 {{ homework_count }}件{% endif %}</span>
         </a>
         <a href="/calendar" class="home-card">
             <div class="home-card-icon">📆</div>
-            <div class="home-card-title">Calendar</div>
-            <div class="home-card-desc">{% if lang == 'en' %}Monthly calendar{% elif lang == 'np' %}क्यालेन्डर{% else %}月間カレンダー{% endif %}</div>
+            <div class="home-card-title">{% if lang == 'en' %}Calendar{% else %}カレンダー{% endif %}</div>
+            <div class="home-card-desc">{% if lang == 'en' %}Monthly calendar{% else %}月間カレンダー{% endif %}</div>
+        </a>
+        <a href="/notification" class="home-card">
+            <div class="home-card-icon">🔔</div>
+            <div class="home-card-title">{% if lang == 'en' %}Notifications{% else %}通知{% endif %}</div>
+            <div class="home-card-desc">{% if lang == 'en' %}Notifications{% else %}お知らせ{% endif %}</div>
+            <span class="home-card-badge orange">{{ notification_count }}{% if lang == 'en' %} items{% else %}件{% endif %}</span>
         </a>
         <a href="/dashboard" class="home-card">
             <div class="home-card-icon">📊</div>
             <div class="home-card-title">Dashboard</div>
-            <div class="home-card-desc">{% if lang == 'en' %}Overview{% elif lang == 'np' %}समग्र{% else %}全体の状況{% endif %}</div>
+            <div class="home-card-desc">{% if lang == 'en' %}Overview{% else %}全体の状況{% endif %}</div>
         </a>
         <a href="/graph" class="home-card">
             <div class="home-card-icon">📈</div>
-            <div class="home-card-title">Graph</div>
-            <div class="home-card-desc">{% if lang == 'en' %}Data graphs{% elif lang == 'np' %}ग्राफ{% else %}グラフ{% endif %}</div>
+            <div class="home-card-title">{% if lang == 'en' %}Graph{% else %}グラフ{% endif %}</div>
+            <div class="home-card-desc">{% if lang == 'en' %}Data graphs{% else %}データのグラフ{% endif %}</div>
         </a>
         <a href="/ai" class="home-card">
             <div class="home-card-icon">🤖</div>
             <div class="home-card-title">AI</div>
-            <div class="home-card-desc">{% if lang == 'en' %}AI advice{% elif lang == 'np' %}AI सल्लाह{% else %}AIアドバイス{% endif %}</div>
+            <div class="home-card-desc">{% if lang == 'en' %}AI advice{% else %}AIアドバイス{% endif %}</div>
         </a>
         <a href="/resume" class="home-card">
             <div class="home-card-icon">📄</div>
-            <div class="home-card-title">{% if lang == 'en' %}Resume{% elif lang == 'np' %}बायोडाटा{% else %}履歴書（入力）{% endif %}</div>
-            <div class="home-card-desc">{% if lang == 'en' %}Create resume{% elif lang == 'np' %}भरेर बनाउनुस्{% else %}フォームから作成{% endif %}</div>
-        </a>
-        <a href="/resume/blank" class="home-card">
-            <div class="home-card-icon">📋</div>
-            <div class="home-card-title">{% if lang == 'en' %}Blank Resume{% elif lang == 'np' %}खाली बायोडाटा{% else %}空白の履歴書{% endif %}</div>
-            <div class="home-card-desc">{% if lang == 'en' %}Handwritten{% elif lang == 'np' %}हस्तलिखित{% else %}手書き用{% endif %}</div>
-        </a>
-        <a href="/jobs" class="home-card">
-            <div class="home-card-icon">🏪</div>
-            <div class="home-card-title">{% if lang == 'en' %}Job Places{% elif lang == 'np' %}काम ठाउँ{% else %}バイト先管理{% endif %}</div>
-            <div class="home-card-desc">{% if lang == 'en' %}Manage workplaces{% elif lang == 'np' %}कामको ठाउँ{% else %}複数のバイトを登録{% endif %}</div>
-            <span class="home-card-badge purple">NEW</span>
-        </a>
-        <a href="/salary" class="home-card">
-            <div class="home-card-icon">💴</div>
-            <div class="home-card-title">{% if lang == 'en' %}Salary{% elif lang == 'np' %}तलब{% else %}給料サマリー{% endif %}</div>
-            <div class="home-card-desc">{% if lang == 'en' %}Monthly salary check{% elif lang == 'np' %}मासिक तलब{% else %}月ごとの給料を確認{% endif %}</div>
-            <span class="home-card-badge blue">NEW</span>
+            <div class="home-card-title">{% if lang == 'en' %}Resume{% else %}履歴書{% endif %}</div>
+            <div class="home-card-desc">{% if lang == 'en' %}Fill in or print blank{% else %}入力して作る／手書き用{% endif %}</div>
         </a>
     </div>
     <footer style="text-align:center;padding:20px;color:#aaa;font-size:.75rem;">&copy; 2026 StuPlan</footer>

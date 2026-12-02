@@ -510,15 +510,33 @@ def logout():
 def home():
     lang = session.get("lang", "ja")
     t = TRANSLATIONS.get(lang, TRANSLATIONS["ja"])
+    today = date.today()
+    today_s = today.isoformat()
     schedule_count = len(get_schedules())
-    homework_count = sum(1 for h in get_homeworks() if not h["done"])
-    parttime_count = len(get_parttime_jobs())
+    homeworks = get_homeworks()
+    homework_count = sum(1 for h in homeworks if not h["done"])
+    homework_due = sum(1 for h in homeworks if not h["done"] and str(h.get("deadline") or "")[:10] <= today_s)
     notification_count = len(get_notifications())
-    return render_template("home.html", lang=lang, t=t,
-                           schedule_count=schedule_count,
-                           homework_count=homework_count,
-                           parttime_count=parttime_count,
-                           notification_count=notification_count)
+    shifts_all = get_parttime_jobs()   # 古いデータの移行もここで行われる
+    month_shift_count = sum(1 for r in shifts_all if str(r.get("date"))[:7] == today_s[:7])
+    today_shifts = sorted([r for r in shifts_all if str(r.get("date"))[:10] == today_s], key=lambda r: r.get("start") or "")
+    next_pay = None
+    month_income = 0
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        places, calc, got = salary_data(cursor)
+        up = upcoming_paydays(places, calc, today)
+        next_pay = up[0] if up else None
+        items, _ = money_items(cursor, today.year)
+        month_income = sum(i["amount"] for i in items if i["date"][:7] == today_s[:7])
+        conn.close()
+    except Exception:
+        pass
+    return render_template("home.html", lang=lang, t=t, today=today, weekday=weekday_ja(today_s),
+                           schedule_count=schedule_count, homework_count=homework_count, homework_due=homework_due,
+                           month_shift_count=month_shift_count, today_shifts=today_shifts,
+                           notification_count=notification_count, next_pay=next_pay, month_income=month_income)
 
 @app.route("/schedule")
 def schedule():
@@ -1048,6 +1066,23 @@ def salary_data(cursor):
     got = {(r["month"], r["job_place_id"]): r for r in records}   # もらった給料（month = 締め月）
     return places, calc, got
 
+def upcoming_paydays(places, calc, today):
+    """会社ごとの次の給料日と予定金額（金額があるものだけ、日付順）"""
+    out = []
+    for pl in places:
+        c_day, off, pd = place_cycle(pl)
+        base = close_month_of(today.isoformat(), c_day)
+        for k in range(-2, 3):
+            cm = shift_month(base, k)
+            pday = payday_of(cm, off, pd)
+            if pday >= today:
+                amount = calc.get((cm, pl["id"]), {}).get("pay", 0)
+                if amount:
+                    out.append({"place": pl, "payday": pday, "amount": amount, "pay_month": pday.strftime("%Y-%m")})
+                break
+    out.sort(key=lambda x: x["payday"])
+    return out
+
 @app.route("/salary")
 def salary():
     """給料日ごとの給料（month = 給料をもらう月）"""
@@ -1078,20 +1113,7 @@ def salary():
     total_received = sum(x["received"] or 0 for x in rows)
     has_received = any(x["received"] is not None for x in rows)
 
-    # 次の給料日（会社ごと）
-    upcoming = []
-    for pl in places:
-        c_day, off, pd = place_cycle(pl)
-        base = close_month_of(today.isoformat(), c_day)
-        for k in range(-2, 3):
-            cm = shift_month(base, k)
-            pday = payday_of(cm, off, pd)
-            if pday >= today:
-                amount = calc.get((cm, pl["id"]), empty)["pay"]
-                if amount:
-                    upcoming.append({"place": pl, "payday": pday, "amount": amount, "pay_month": pday.strftime("%Y-%m")})
-                break
-    upcoming.sort(key=lambda x: x["payday"])
+    upcoming = upcoming_paydays(places, calc, today)
 
     # 月ごとの記録（給料をもらう月で集計）
     hist = {}
