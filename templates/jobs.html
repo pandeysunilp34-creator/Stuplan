@@ -21,6 +21,7 @@
                         <div><strong>{{ pl.name }}</strong></div>
                         <div class="sp-muted">時給 {{ "{:,}".format(pl.hourly_wage) }}円（深夜は25%増し）</div>
                         {% for t in pl.rules_text %}<div class="sp-muted">・{{ t }}</div>{% endfor %}
+                        <div class="sp-muted">・{{ pl.cycle_text }}</div>
                     </div>
                     <div class="sp-actions">
                         <a href="/jobs/{{ pl.id }}/shifts" class="sp-btn sp-light" style="white-space:nowrap;">シフト</a>

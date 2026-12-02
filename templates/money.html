@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>StuPlan - お金</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <style>
+        .inc { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid #eee; }
+        .inc:last-child { border-bottom: none; }
+        .inc .left { min-width: 0; }
+        .inc .cat { font-size: 0.72rem; background: #eef2ef; color: #2e6b47; border-radius: 4px; padding: 1px 6px; margin-right: 4px; }
+        .inc .amt { font-weight: 700; white-space: nowrap; }
+        .pending { background: #fff8e6; border: 1px solid #f3e2b3; border-radius: 8px; padding: 10px; margin-top: 10px; font-size: 0.9rem; }
+        .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+        .two > div { min-width: 0; }
+    </style>
+</head>
+<body class="sp-body">
+    <div class="sp-top">
+        <a href="/salary">← 給料</a>
+        <h1>お金（収入）</h1>
+    </div>
+    <div class="sp-wrap">
+        <div class="sp-month">
+            <a href="?month={{ prev_month }}">← 前の月</a>
+            <strong>{{ month_name }}</strong>
+            <a href="?month={{ next_month }}">次の月 →</a>
+        </div>
+
+        <div class="sp-box">
+            <div class="sp-muted">{{ month_name }}の収入</div>
+            <div class="sp-big">{{ "{:,}".format(month_total) }}円</div>
+            <div class="sp-muted">{{ year }}年の合計：<strong>{{ "{:,}".format(year_total) }}円</strong></div>
+        </div>
+
+        <div class="sp-box">
+            <h2>収入の一覧</h2>
+            {% if items %}
+            {% for i in items %}
+            <div class="inc">
+                <div class="left">
+                    <div><span class="cat">{{ i.category }}</span>{{ i.title or i.category }}</div>
+                    <div class="sp-muted">{{ i.date[5:7]|int }}/{{ i.date[8:10]|int }}{% if i.auto %}　給料画面から自動{% endif %}</div>
+                </div>
+                <div style="text-align:right;">
+                    <div class="amt">{{ "{:,}".format(i.amount) }}円</div>
+                    {% if not i.auto %}<a href="/money/delete/{{ i.id }}" class="sp-del" onclick="return confirm('この収入を削除しますか？')">削除</a>{% endif %}
+                </div>
+            </div>
+            {% endfor %}
+            {% else %}
+            <p class="sp-muted">この月の収入はまだありません。</p>
+            {% endif %}
+
+            {% for x in pending %}
+            <div class="pending">
+                {{ x.date[5:7]|int }}/{{ x.date[8:10]|int }} {{ x.place }} の給料（予定 {{ "{:,}".format(x.amount) }}円）がまだ入力されていません。
+                <a href="/salary?month={{ x.pay_month }}" class="sp-link">給料画面で入力 →</a>
+            </div>
+            {% endfor %}
+        </div>
+
+        <div class="sp-box">
+            <h2>その他の収入を追加</h2>
+            <form method="POST" action="/money/add" class="sp-form">
+                <div class="two">
+                    <div>
+                        <label>日付</label>
+                        <input type="date" name="date" value="{{ today if today[:7] == month else month ~ '-01' }}" required>
+                    </div>
+                    <div>
+                        <label>種類</label>
+                        <select name="category">
+                            {% for c in categories %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
+                        </select>
+                    </div>
+                </div>
+                <label>金額（円）</label>
+                <input type="number" name="amount" min="1" inputmode="numeric" placeholder="例：30000" required>
+                <label>メモ <span class="sp-muted">（任意）</span></label>
+                <input type="text" name="title" placeholder="例：12月分の仕送り">
+                <button type="submit" class="sp-btn sp-wide" style="margin-top:14px;">追加する</button>
+            </form>
+            <p class="sp-muted" style="margin-top:8px;">バイト代は、給料画面で「もらった金額」を入れると自動でここに入ります。</p>
+        </div>
+
+        {% if by_month %}
+        <div class="sp-box">
+            <h2>{{ year }}年の月ごとの収入</h2>
+            <table class="sp-table">
+                <tbody>
+                    {% for b in by_month %}
+                    <tr><td><a href="?month={{ b.month }}" class="sp-link">{{ b.name }}</a></td><td class="r">{{ "{:,}".format(b.amount) }}円</td></tr>
+                    {% endfor %}
+                </tbody>
+                <tfoot><tr><td>合計</td><td class="r">{{ "{:,}".format(year_total) }}円</td></tr></tfoot>
+            </table>
+        </div>
+        {% endif %}
+    </div>
+    {% include "_job_nav.html" %}
+</body>
+</html>

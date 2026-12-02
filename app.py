@@ -3,7 +3,7 @@ from werkzeug.security import generate_password_hash, check_password_hash
 import sqlite3
 import os
 import json
-from datetime import date
+from datetime import date, timedelta
 import calendar
 from translations import TRANSLATIONS
 
@@ -71,6 +71,10 @@ def init_db():
         cursor.execute("""CREATE TABLE IF NOT EXISTS salary_records (id SERIAL PRIMARY KEY, job_place_id INTEGER NOT NULL, month TEXT NOT NULL, amount INTEGER NOT NULL DEFAULT 0, memo TEXT DEFAULT '', user_id INTEGER DEFAULT 1)""")
         cursor.execute("""CREATE TABLE IF NOT EXISTS job_wage_rules (id SERIAL PRIMARY KEY, job_place_id INTEGER NOT NULL, day_type TEXT NOT NULL DEFAULT 'all', start_time TEXT DEFAULT '', end_time TEXT DEFAULT '', wage INTEGER NOT NULL, user_id INTEGER DEFAULT 1)""")
         cursor.execute("""ALTER TABLE job_shifts ADD COLUMN IF NOT EXISTS repeat_group TEXT DEFAULT ''""")
+        cursor.execute("""ALTER TABLE job_places ADD COLUMN IF NOT EXISTS closing_day INTEGER NOT NULL DEFAULT 0""")
+        cursor.execute("""ALTER TABLE job_places ADD COLUMN IF NOT EXISTS pay_month_offset INTEGER NOT NULL DEFAULT 1""")
+        cursor.execute("""ALTER TABLE job_places ADD COLUMN IF NOT EXISTS pay_day INTEGER NOT NULL DEFAULT 25""")
+        cursor.execute("""CREATE TABLE IF NOT EXISTS other_incomes (id SERIAL PRIMARY KEY, date TEXT NOT NULL, category TEXT NOT NULL DEFAULT 'その他', title TEXT DEFAULT '', amount INTEGER NOT NULL DEFAULT 0, user_id INTEGER DEFAULT 1)""")
         conn.commit()
         conn.close()
         print("PostgreSQLテーブル作成完了")
@@ -202,6 +206,56 @@ def shift_month(ym, delta):
 
 def month_label(ym):
     return f"{int(ym[:4])}年{int(ym[5:])}月"
+
+# ===== 締め日・給料日 =====
+# closing_day: 0 = 末日、1〜28 = その日に締める
+# pay_month_offset: 0 = 当月、1 = 翌月 / pay_day: 0 = 末日、1〜31日
+def _last_day(y, m):
+    return calendar.monthrange(y, m)[1]
+
+def place_cycle(pl):
+    def _int(v, d):
+        try:
+            return int(v)
+        except (TypeError, ValueError):
+            return d
+    c = min(max(_int(pl.get("closing_day"), 0), 0), 28)
+    off = 1 if _int(pl.get("pay_month_offset"), 1) != 0 else 0
+    pd = min(max(_int(pl.get("pay_day"), 25), 0), 31)
+    return c, off, pd
+
+def close_month_of(date_str, closing_day):
+    """そのシフトが何月締めの分か（'YYYY-MM'）"""
+    d = date.fromisoformat(str(date_str)[:10])
+    ym = d.strftime("%Y-%m")
+    if closing_day == 0 or d.day <= closing_day:
+        return ym
+    return shift_month(ym, 1)
+
+def _close_date(ym, closing_day):
+    y, m = int(ym[:4]), int(ym[5:])
+    return date(y, m, _last_day(y, m) if closing_day == 0 else closing_day)
+
+def period_range(close_ym, closing_day):
+    """締め月の対象期間 (開始日, 終了日)"""
+    end = _close_date(close_ym, closing_day)
+    start = _close_date(shift_month(close_ym, -1), closing_day) + timedelta(days=1)
+    return start, end
+
+def payday_of(close_ym, offset, pay_day):
+    pm = shift_month(close_ym, offset)
+    y, m = int(pm[:4]), int(pm[5:])
+    last = _last_day(y, m)
+    return date(y, m, last if pay_day == 0 else min(pay_day, last))
+
+def cycle_text(pl):
+    c, off, pd = place_cycle(pl)
+    closing = "末日" if c == 0 else f"{c}日"
+    payday = "末日" if pd == 0 else f"{pd}日"
+    return f'{closing}締め・{"当月" if off == 0 else "翌月"}{payday}払い'
+
+def fmt_md(d):
+    return f"{d.month}/{d.day}"
 
 def get_salary_records(cursor, month=None, place_id=None):
     p = ph()
@@ -806,6 +860,7 @@ def jobs():
     conn.close()
     for pl in places:
         pl["rules_text"] = wage_rules_text(rules.get(pl["id"], []))
+        pl["cycle_text"] = cycle_text(pl)
     return render_template("jobs.html", places=places)
 
 def _save_place_rules(cursor, place_id, form):
@@ -839,6 +894,17 @@ def _place_form_values(form):
         wage = 0
     return name, wage
 
+def _place_cycle_values(form):
+    """締め日・給料日（フォームの値をそろえる）"""
+    c, off, pd = place_cycle({"closing_day": form.get("closing_day"), "pay_month_offset": form.get("pay_month_offset"), "pay_day": form.get("pay_day")})
+    return c, off, pd
+
+def _save_place_cycle(cursor, place_id, form):
+    c, off, pd = _place_cycle_values(form)
+    p = ph()
+    cursor.execute(f"UPDATE job_places SET closing_day={p}, pay_month_offset={p}, pay_day={p} WHERE id={p} AND user_id={p}",
+                   (c, off, pd, place_id, get_user_id()))
+
 @app.route("/jobs/add", methods=["GET", "POST"])
 def add_job_place():
     if request.method == "POST":
@@ -852,6 +918,7 @@ def add_job_place():
         cursor.execute(f"SELECT id FROM job_places WHERE user_id={p} AND name={p} ORDER BY id DESC", (get_user_id(), name))
         place_id = fetchone_as_dict(cursor)["id"]
         _save_place_rules(cursor, place_id, request.form)
+        _save_place_cycle(cursor, place_id, request.form)
         conn.commit()
         conn.close()
         return redirect("/parttime/add" if request.args.get("first") else "/jobs")
@@ -876,6 +943,7 @@ def edit_job_place(place_id):
         cursor.execute(f"UPDATE job_places SET name={p}, hourly_wage={p}, late_night_wage={p} WHERE id={p} AND user_id={p}",
                        (name, wage, -(-wage * 5 // 4), place_id, get_user_id()))
         _save_place_rules(cursor, place_id, request.form)
+        _save_place_cycle(cursor, place_id, request.form)
         conn.commit()
         conn.close()
         return redirect("/jobs")
@@ -923,7 +991,7 @@ def job_shifts(place_id):
                            prev_month=shift_month(month, -1), next_month=shift_month(month, 1),
                            total_pay=total_pay, total_work_hours=round(total_work_hours, 2),
                            received=records[0] if records else None,
-                           rules_text=wage_rules_text(rules.get(place_id, [])))
+                           rules_text=wage_rules_text(rules.get(place_id, [])), cycle=cycle_text(place))
 
 @app.route("/jobs/<int:place_id>/shifts/add")
 def add_job_shift(place_id):
@@ -934,12 +1002,8 @@ def delete_job_shift(place_id, shift_id):
     return redirect(f"/parttime/delete/{shift_id}?back=/jobs/{place_id}/shifts")
 
 # ---------- 給料 ----------
-@app.route("/salary")
-def salary():
-    month = month_or_today(request.args.get("month"))
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    migrate_old_parttime(conn, cursor)
+def salary_data(cursor):
+    """全部のシフトを、会社ごとの締め日で「何月締め」に分けて集計する"""
     places = get_places(cursor)
     place_map = {pl["id"]: pl for pl in places}
     rules = load_wage_rules(cursor)
@@ -947,42 +1011,185 @@ def salary():
     cursor.execute(f"SELECT * FROM job_shifts WHERE user_id={p}", (get_user_id(),))
     all_shifts = fetchall_as_dict(cursor)
     records = get_salary_records(cursor)
-    conn.close()
     today = date.today().isoformat()
-    calc = {}    # (month, place_id) -> {"pay", "done", "hours", "days"}
+    calc = {}   # (締め月, place_id) -> {"pay", "done", "hours", "days"}
     for s in all_shifts:
         pl = place_map.get(s["job_place_id"])
         if not pl or not s.get("date"):
             continue
+        try:
+            cm = close_month_of(s["date"], place_cycle(pl)[0])
+        except Exception:
+            continue
         pay, _, hours = shift_pay(s, pl, rules)
-        c = calc.setdefault((s["date"][:7], pl["id"]), {"pay": 0, "done": 0, "hours": 0, "days": 0})
+        c = calc.setdefault((cm, pl["id"]), {"pay": 0, "done": 0, "hours": 0, "days": 0})
         c["pay"] += pay
         c["hours"] += hours
         c["days"] += 1
         if s["date"] <= today:
             c["done"] += pay
-    got = {(r["month"], r["job_place_id"]): r for r in records}
+    got = {(r["month"], r["job_place_id"]): r for r in records}   # もらった給料（month = 締め月）
+    return places, calc, got
+
+@app.route("/salary")
+def salary():
+    """給料日ごとの給料（month = 給料をもらう月）"""
+    month = month_or_today(request.args.get("month"))
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    migrate_old_parttime(conn, cursor)
+    places, calc, got = salary_data(cursor)
+    conn.close()
+    today = date.today()
+    empty = {"pay": 0, "done": 0, "hours": 0, "days": 0}
+
     rows = []
     for pl in places:
-        c = calc.get((month, pl["id"]), {"pay": 0, "done": 0, "hours": 0, "days": 0})
-        r = got.get((month, pl["id"]))
+        c_day, off, pd = place_cycle(pl)
+        cm = shift_month(month, -off)
+        start, end = period_range(cm, c_day)
+        c = calc.get((cm, pl["id"]), empty)
+        r = got.get((cm, pl["id"]))
         if c["days"] == 0 and r is None:
             continue
-        rows.append({"place": pl, "calc": c["pay"], "done": c["done"], "hours": round(c["hours"], 2), "days": c["days"],
+        rows.append({"place": pl, "close_month": cm, "period": f"{fmt_md(start)}〜{fmt_md(end)}",
+                     "payday": payday_of(cm, off, pd), "calc": c["pay"], "done": c["done"],
+                     "hours": round(c["hours"], 2), "days": c["days"],
                      "received": r["amount"] if r else None, "record": r})
-    total_calc = sum(r["calc"] for r in rows)
-    total_done = sum(r["done"] for r in rows)
-    total_received = sum(r["received"] or 0 for r in rows)
-    has_received = any(r["received"] is not None for r in rows)
-    months = sorted({k[0] for k in calc} | {k[0] for k in got}, reverse=True)
-    history = [{"month": m, "name": month_label(m),
-                "calc": sum(v["pay"] for k, v in calc.items() if k[0] == m),
-                "received": sum(v["amount"] for k, v in got.items() if k[0] == m),
-                "has_received": any(k[0] == m for k in got)} for m in months]
+    rows.sort(key=lambda x: x["payday"])
+    total_calc = sum(x["calc"] for x in rows)
+    total_received = sum(x["received"] or 0 for x in rows)
+    has_received = any(x["received"] is not None for x in rows)
+
+    # 次の給料日（会社ごと）
+    upcoming = []
+    for pl in places:
+        c_day, off, pd = place_cycle(pl)
+        base = close_month_of(today.isoformat(), c_day)
+        for k in range(-2, 3):
+            cm = shift_month(base, k)
+            pday = payday_of(cm, off, pd)
+            if pday >= today:
+                amount = calc.get((cm, pl["id"]), empty)["pay"]
+                if amount:
+                    upcoming.append({"place": pl, "payday": pday, "amount": amount, "pay_month": pday.strftime("%Y-%m")})
+                break
+    upcoming.sort(key=lambda x: x["payday"])
+
+    # 月ごとの記録（給料をもらう月で集計）
+    hist = {}
+    for (cm, pid), c in calc.items():
+        pl = next((x for x in places if x["id"] == pid), None)
+        if not pl:
+            continue
+        pm = shift_month(cm, place_cycle(pl)[1])
+        h = hist.setdefault(pm, {"calc": 0, "received": 0, "has_received": False})
+        h["calc"] += c["pay"]
+    for (cm, pid), r in got.items():
+        pl = next((x for x in places if x["id"] == pid), None)
+        if not pl:
+            continue
+        pm = shift_month(cm, place_cycle(pl)[1])
+        h = hist.setdefault(pm, {"calc": 0, "received": 0, "has_received": False})
+        h["received"] += r["amount"]
+        h["has_received"] = True
+    history = [{"month": m, "name": month_label(m), **hist[m]} for m in sorted(hist, reverse=True)]
+
     return render_template("salary.html", month=month, month_name=month_label(month),
                            prev_month=shift_month(month, -1), next_month=shift_month(month, 1),
-                           rows=rows, total_calc=total_calc, total_done=total_done, show_done=(total_done != total_calc),
-                           total_received=total_received, has_received=has_received, places=places, history=history)
+                           rows=rows, total_calc=total_calc, total_received=total_received, has_received=has_received,
+                           upcoming=upcoming, places=places, history=history, today=today)
+
+# ---------- お金（収入） ----------
+INCOME_CATEGORIES = ["仕送り", "奨学金", "その他"]
+
+def money_items(cursor, year):
+    """その年の収入（もらった給料＋その他の収入）と、まだ入力していない給料の予定"""
+    places, calc, got = salary_data(cursor)
+    place_map = {pl["id"]: pl for pl in places}
+    items = []
+    for (cm, pid), r in got.items():
+        pl = place_map.get(pid)
+        if not pl:
+            continue
+        c_day, off, pd = place_cycle(pl)
+        pday = payday_of(cm, off, pd)
+        if pday.year != year:
+            continue
+        items.append({"date": pday.isoformat(), "category": "バイト代", "title": f'{pl["name"]}（{int(cm[5:])}月締め分）',
+                      "amount": int(r["amount"]), "auto": True, "id": None})
+    p = ph()
+    cursor.execute(f"SELECT * FROM other_incomes WHERE user_id={p} AND date LIKE {p} ORDER BY date, id", (get_user_id(), f"{year}-%"))
+    for r in fetchall_as_dict(cursor):
+        items.append({"date": r["date"], "category": r["category"], "title": r.get("title") or "",
+                      "amount": int(r["amount"]), "auto": False, "id": r["id"]})
+    pending = []
+    for (cm, pid), c in calc.items():
+        pl = place_map.get(pid)
+        if not pl or (cm, pid) in got or not c["pay"]:
+            continue
+        c_day, off, pd = place_cycle(pl)
+        pday = payday_of(cm, off, pd)
+        if pday.year == year:
+            pending.append({"date": pday.isoformat(), "place": pl["name"], "amount": c["pay"], "pay_month": pday.strftime("%Y-%m")})
+    items.sort(key=lambda x: x["date"])
+    pending.sort(key=lambda x: x["date"])
+    return items, pending
+
+@app.route("/money")
+def money():
+    month = month_or_today(request.args.get("month"))
+    year = int(month[:4])
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    items, pending = money_items(cursor, year)
+    conn.close()
+    month_items = [i for i in items if i["date"][:7] == month]
+    month_pending = [x for x in pending if x["date"][:7] == month]
+    by_month = []
+    for m in range(1, 13):
+        ym = f"{year}-{m:02d}"
+        amt = sum(i["amount"] for i in items if i["date"][:7] == ym)
+        if amt:
+            by_month.append({"month": ym, "name": f"{m}月", "amount": amt})
+    return render_template("money.html", month=month, month_name=month_label(month), year=year,
+                           prev_month=shift_month(month, -1), next_month=shift_month(month, 1),
+                           items=month_items, pending=month_pending,
+                           month_total=sum(i["amount"] for i in month_items),
+                           year_total=sum(i["amount"] for i in items), by_month=by_month,
+                           categories=INCOME_CATEGORIES, today=date.today().isoformat())
+
+@app.route("/money/add", methods=["POST"])
+def add_money():
+    d = (request.form.get("date") or "").strip()
+    try:
+        date.fromisoformat(d)
+        amount = int(str(request.form.get("amount", "")).replace(",", "").strip())
+    except ValueError:
+        return redirect("/money")
+    cat = request.form.get("category")
+    if cat not in INCOME_CATEGORIES:
+        cat = "その他"
+    title = (request.form.get("title") or "").strip()
+    if amount > 0:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute(f"INSERT INTO other_incomes (date, category, title, amount, user_id) VALUES ({ph(5)})", (d, cat, title, amount, get_user_id()))
+        conn.commit()
+        conn.close()
+    return redirect(f"/money?month={d[:7]}")
+
+@app.route("/money/delete/<int:income_id>")
+def delete_money(income_id):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    p = ph()
+    cursor.execute(f"SELECT date FROM other_incomes WHERE id={p} AND user_id={p}", (income_id, get_user_id()))
+    row = fetchone_as_dict(cursor)
+    cursor.execute(f"DELETE FROM other_incomes WHERE id={p} AND user_id={p}", (income_id, get_user_id()))
+    conn.commit()
+    conn.close()
+    return redirect(f"/money?month={row['date'][:7]}" if row else "/money")
 
 @app.route("/salary/record", methods=["POST"])
 def save_salary_record():

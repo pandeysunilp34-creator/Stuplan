@@ -15,7 +15,7 @@
         .shift-pay { text-align: right; white-space: nowrap; }
         .shift-item.future .shift-pay { color: #888; }
         .tag { font-size: 0.7rem; background: #eef2ef; color: #557; border-radius: 4px; padding: 1px 5px; margin-left: 4px; }
-        .top-links { display: flex; justify-content: space-between; margin-top: 14px; }
+        .top-links { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
     </style>
 </head>
 <body class="sp-body">
@@ -68,7 +68,8 @@
 
         <div class="top-links">
             <a href="/jobs" class="sp-link">バイト先と時給の設定</a>
-            <a href="/salary?month={{ month }}" class="sp-link">給料を見る →</a>
+            <a href="/money?month={{ month }}" class="sp-link">お金</a>
+            <a href="/salary" class="sp-link">給料を見る →</a>
         </div>
     </div>
     {% include "_job_nav.html" %}

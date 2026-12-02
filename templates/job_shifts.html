@@ -23,6 +23,7 @@
             <div class="sp-big">{{ "{:,}".format(total_pay) }}円</div>
             <div class="sp-muted">{{ shifts|length }}日 ／ 実働 {{ total_work_hours }}時間 ／ 時給 {{ "{:,}".format(place.hourly_wage) }}円</div>
             {% for t in rules_text %}<div class="sp-muted">・{{ t }}</div>{% endfor %}
+            <div class="sp-muted">・{{ cycle }}</div>
         </div>
 
         <a href="/jobs/{{ place.id }}/shifts/add" class="sp-btn sp-wide" style="margin-bottom:14px;">＋ シフトを追加</a>
@@ -58,32 +59,7 @@
             {% endif %}
         </div>
 
-        <div class="sp-box">
-            <h2>もらった給料（{{ month_name }}分）</h2>
-            {% if received %}
-            <p>
-                <strong>{{ "{:,}".format(received.amount) }}円</strong>
-                {% set diff = received.amount - total_pay %}
-                {% if total_pay %}<span class="sp-muted">（計算との差：<span class="{{ 'sp-plus' if diff >= 0 else 'sp-minus' }}">{{ "{:+,}".format(diff) }}円</span>）</span>{% endif %}
-                {% if received.memo %}<div class="sp-muted">{{ received.memo }}</div>{% endif %}
-            </p>
-            {% endif %}
-            <form method="POST" action="/salary/record" class="sp-form">
-                <input type="hidden" name="job_place_id" value="{{ place.id }}">
-                <input type="hidden" name="month" value="{{ month }}">
-                <input type="hidden" name="back" value="/jobs/{{ place.id }}/shifts?month={{ month }}">
-                <label>金額（円）</label>
-                <div class="sp-row">
-                    <input type="number" name="amount" min="0" inputmode="numeric" value="{{ received.amount if received else '' }}" placeholder="例：85000" required>
-                    <button type="submit" class="sp-btn">{{ '更新' if received else '保存' }}</button>
-                </div>
-                <label>メモ（任意）</label>
-                <input type="text" name="memo" value="{{ received.memo if received else '' }}" placeholder="例：交通費込み、12/25振込">
-            </form>
-            {% if received %}
-            <p style="margin-top:10px;"><a href="/salary/record/delete/{{ received.id }}?back={{ ('/jobs/' ~ place.id ~ '/shifts?month=' ~ month)|urlencode }}" class="sp-del" onclick="return confirm('この記録を削除しますか？')">記録を削除</a></p>
-            {% endif %}
-        </div>
+        <p><a href="/salary" class="sp-link">給料日ごとの給料・もらった金額の入力 →</a></p>
     </div>
     {% include "_job_nav.html" %}
 </body>

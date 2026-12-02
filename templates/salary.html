@@ -5,13 +5,35 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>StuPlan - 給料</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <style>
+        .pay-row { padding: 12px 0; border-bottom: 1px solid #eee; }
+        .pay-row:last-child { border-bottom: none; }
+        .pay-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+        .pay-head .amt { font-size: 1.15rem; font-weight: 700; }
+        .pay-form { display: flex; gap: 6px; margin-top: 8px; }
+        .pay-form input { flex: 1; min-width: 0; padding: 9px; border: 1px solid #cfd4d0; border-radius: 8px; font-size: 1rem; }
+        .pay-form button { padding: 9px 14px; }
+        .next { display: flex; justify-content: space-between; padding: 6px 0; }
+    </style>
 </head>
 <body class="sp-body">
     <div class="sp-top">
-        <a href="/parttime?month={{ month }}">← シフト</a>
+        <a href="/parttime">← シフト</a>
         <h1>給料</h1>
     </div>
     <div class="sp-wrap">
+        {% if upcoming %}
+        <div class="sp-box">
+            <h2>次の給料日</h2>
+            {% for u in upcoming %}
+            <a class="next sp-link" href="?month={{ u.pay_month }}">
+                <span>{{ u.payday.month }}/{{ u.payday.day }}　{{ u.place.name }}</span>
+                <strong>予定 {{ "{:,}".format(u.amount) }}円</strong>
+            </a>
+            {% endfor %}
+        </div>
+        {% endif %}
+
         <div class="sp-month">
             <a href="?month={{ prev_month }}">← 前の月</a>
             <strong>{{ month_name }}</strong>
@@ -19,67 +41,49 @@
         </div>
 
         <div class="sp-box">
-            <div class="sp-muted">{{ month_name }}の給料（計算）</div>
+            <div class="sp-muted">{{ month_name }}にもらう給料（計算）</div>
             <div class="sp-big">{{ "{:,}".format(total_calc) }}円</div>
-            {% if show_done %}<div class="sp-muted">今日まで {{ "{:,}".format(total_done) }}円 ／ 予定も入れて {{ "{:,}".format(total_calc) }}円</div>{% endif %}
-            {% if has_received %}
-            <div class="sp-muted">もらった給料：<strong>{{ "{:,}".format(total_received) }}円</strong></div>
-            {% endif %}
+            {% if has_received %}<div class="sp-muted">実際にもらった：<strong>{{ "{:,}".format(total_received) }}円</strong></div>{% endif %}
         </div>
 
         <div class="sp-box">
             <h2>バイト先ごと</h2>
             {% if rows %}
-            <div class="sp-table-wrap">
-                <table class="sp-table">
-                    <thead><tr><th>バイト先</th><th class="r">日数</th><th class="r">計算</th><th class="r">もらった</th><th class="r">差</th></tr></thead>
-                    <tbody>
-                        {% for r in rows %}
-                        <tr>
-                            <td><a href="/jobs/{{ r.place.id }}/shifts?month={{ month }}" class="sp-link">{{ r.place.name }}</a></td>
-                            <td class="r">{{ r.days }}日</td>
-                            <td class="r">{{ "{:,}".format(r.calc) }}円</td>
-                            <td class="r">{% if r.received is not none %}{{ "{:,}".format(r.received) }}円{% else %}<span class="sp-muted">未入力</span>{% endif %}</td>
-                            <td class="r">{% if r.received is not none %}{% set d = r.received - r.calc %}<span class="{{ 'sp-plus' if d >= 0 else 'sp-minus' }}">{{ "{:+,}".format(d) }}</span>{% else %}<span class="sp-muted">—</span>{% endif %}</td>
-                        </tr>
-                        {% endfor %}
-                    </tbody>
-                    {% if rows|length > 1 %}
-                    <tfoot><tr><td>合計</td><td></td><td class="r">{{ "{:,}".format(total_calc) }}円</td><td class="r">{% if has_received %}{{ "{:,}".format(total_received) }}円{% endif %}</td><td></td></tr></tfoot>
-                    {% endif %}
-                </table>
+            {% for r in rows %}
+            <div class="pay-row">
+                <div class="pay-head">
+                    <a href="/jobs/{{ r.place.id }}/shifts" class="sp-link"><strong>{{ r.place.name }}</strong></a>
+                    <span class="amt">{{ "{:,}".format(r.calc) }}円</span>
+                </div>
+                <div class="sp-muted">
+                    給料日 {{ r.payday.month }}/{{ r.payday.day }} ／ 働いた期間 {{ r.period }}（{{ r.days }}日・{{ r.hours }}h）
+                    {% if r.done != r.calc %}<br>今日までの分 {{ "{:,}".format(r.done) }}円（残りは予定）{% endif %}
+                </div>
+                {% if r.received is not none %}
+                {% set d = r.received - r.calc %}
+                <div style="margin-top:4px;">もらった：<strong>{{ "{:,}".format(r.received) }}円</strong>
+                    <span class="sp-muted">（計算との差 <span class="{{ 'sp-plus' if d >= 0 else 'sp-minus' }}">{{ "{:+,}".format(d) }}円</span>）</span>
+                </div>
+                {% endif %}
+                <form method="POST" action="/salary/record" class="pay-form">
+                    <input type="hidden" name="job_place_id" value="{{ r.place.id }}">
+                    <input type="hidden" name="month" value="{{ r.close_month }}">
+                    <input type="hidden" name="back" value="/salary?month={{ month }}">
+                    <input type="number" name="amount" min="0" inputmode="numeric" value="{{ r.received if r.received is not none else '' }}" placeholder="もらった金額を入力" aria-label="{{ r.place.name }} もらった金額" required>
+                    <button type="submit" class="sp-btn">{{ '更新' if r.received is not none else '保存' }}</button>
+                </form>
             </div>
+            {% endfor %}
             {% else %}
-            <p class="sp-muted">この月のシフトや給料の記録はありません。</p>
+            <p class="sp-muted">{{ month_name }}にもらう給料のシフトはありません。</p>
             {% endif %}
         </div>
 
-        {% if places %}
-        <div class="sp-box">
-            <h2>もらった給料を入力</h2>
-            <form method="POST" action="/salary/record" class="sp-form">
-                <input type="hidden" name="back" value="/salary?month={{ month }}">
-                <label>バイト先</label>
-                <select name="job_place_id" required>
-                    {% for pl in places %}<option value="{{ pl.id }}">{{ pl.name }}</option>{% endfor %}
-                </select>
-                <label>何月分</label>
-                <input type="month" name="month" value="{{ month }}" required>
-                <label>金額（円）</label>
-                <input type="number" name="amount" min="0" inputmode="numeric" placeholder="例：85000" required>
-                <label>メモ <span class="sp-muted">（任意）</span></label>
-                <input type="text" name="memo" placeholder="例：交通費込み">
-                <button type="submit" class="sp-btn sp-wide" style="margin-top:14px;">保存する</button>
-                <p class="sp-muted" style="margin-top:6px;">同じ月・同じバイト先をもう一度入れると、上書きされます。</p>
-            </form>
-        </div>
-        {% else %}
-        <div class="sp-box"><p class="sp-muted">先に<a href="/jobs/add" class="sp-link">バイト先を追加</a>してください。</p></div>
-        {% endif %}
+        <p style="margin-bottom:14px;"><a href="/money?month={{ month }}" class="sp-link">もらったお金を収入として見る（お金） →</a></p>
 
         {% if history %}
         <div class="sp-box">
-            <h2>月ごとの記録</h2>
+            <h2>月ごとの記録（もらう月）</h2>
             <div class="sp-table-wrap">
                 <table class="sp-table">
                     <thead><tr><th>月</th><th class="r">計算</th><th class="r">もらった</th></tr></thead>
