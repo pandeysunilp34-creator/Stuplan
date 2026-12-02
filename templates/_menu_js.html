@@ -1,0 +1,13 @@
+<script>
+    // 「⋯」メニュー：1つ開いたら他は閉じる・外をタップしたら閉じる
+    document.addEventListener('click', function (e) {
+        document.querySelectorAll('details.sp-menu[open]').forEach(function (d) {
+            if (!d.contains(e.target)) d.removeAttribute('open');
+        });
+    });
+    document.querySelectorAll('details.sp-menu').forEach(function (d) {
+        d.addEventListener('toggle', function () {
+            if (d.open) document.querySelectorAll('details.sp-menu[open]').forEach(function (o) { if (o !== d) o.removeAttribute('open'); });
+        });
+    });
+</script>

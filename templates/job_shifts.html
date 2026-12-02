@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>StuPlan - {{ place.name }}</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <style>.past-row td { color: #9aa0a6; background: #f6f7f6; }</style>
 </head>
 <body class="sp-body">
     <div class="sp-top">
@@ -29,7 +30,7 @@
         <a href="/jobs/{{ place.id }}/shifts/add" class="sp-btn sp-wide" style="margin-bottom:14px;">＋ シフトを追加</a>
 
         <div class="sp-box">
-            <h2>シフト一覧 <span class="sp-muted">（日付をタップで修正）</span></h2>
+            <h2>シフト一覧</h2>
             {% if shifts %}
             <div class="sp-table-wrap">
                 <table class="sp-table">
@@ -38,14 +39,14 @@
                     </thead>
                     <tbody>
                         {% for s in shifts %}
-                        <tr>
-                            <td><a href="/parttime/edit/{{ s.id }}" class="sp-link">{{ s.date[5:7]|int }}/{{ s.date[8:10]|int }}</a>
+                        <tr{% if s.date < today %} class="past-row"{% endif %}>
+                            <td>{{ s.date[5:7]|int }}/{{ s.date[8:10]|int }}
                                 <span class="{% if s.weekday == '土' %}sp-sat{% elif s.weekday == '日' %}sp-sun{% endif %}">({{ s.weekday }})</span>
                                 {% if s.memo %}<div class="sp-muted">{{ s.memo }}</div>{% endif %}
                             </td>
                             <td>{{ s.start_time }}〜{{ s.end_time }}<div class="sp-muted">実働 {{ s.work_hours }}h</div></td>
                             <td>{% if s.breaks %}{% for b in s.breaks %}<div>{{ b[0] }}〜{{ b[1] }}</div>{% endfor %}{% elif s.break_minutes %}{{ s.break_minutes }}分{% else %}<span class="sp-muted">なし</span>{% endif %}</td>
-                            <td class="r">{{ "{:,}".format(s.pay) }}円<div><a href="/jobs/{{ place.id }}/shifts/delete/{{ s.id }}" class="sp-del" onclick="return confirm('このシフトを削除しますか？')">削除</a></div></td>
+                            <td class="r">{{ "{:,}".format(s.pay) }}円</td>
                         </tr>
                         {% endfor %}
                     </tbody>
@@ -59,6 +60,7 @@
             {% endif %}
         </div>
 
+        <p class="sp-muted" style="margin-bottom:8px;">シフトの修正・削除は、<a href="/parttime" class="sp-link">シフト画面</a>の「⋯」からできます。</p>
         <p><a href="/salary" class="sp-link">給料日ごとの給料・もらった金額の入力 →</a></p>
     </div>
     {% include "_job_nav.html" %}

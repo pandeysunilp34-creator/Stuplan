@@ -8,7 +8,7 @@
     <style>
         .inc { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid #eee; }
         .inc:last-child { border-bottom: none; }
-        .inc .left { min-width: 0; }
+        .inc .left { min-width: 0; flex: 1; }
         .inc .cat { font-size: 0.72rem; background: #eef2ef; color: #2e6b47; border-radius: 4px; padding: 1px 6px; margin-right: 4px; }
         .inc .amt { font-weight: 700; white-space: nowrap; }
         .pending { background: #fff8e6; border: 1px solid #f3e2b3; border-radius: 8px; padding: 10px; margin-top: 10px; font-size: 0.9rem; }
@@ -45,8 +45,15 @@
                 </div>
                 <div style="text-align:right;">
                     <div class="amt">{{ "{:,}".format(i.amount) }}円</div>
-                    {% if not i.auto %}<a href="/money/delete/{{ i.id }}" class="sp-del" onclick="return confirm('この収入を削除しますか？')">削除</a>{% endif %}
                 </div>
+                {% if not i.auto %}
+                <details class="sp-menu">
+                    <summary aria-label="メニュー">⋯</summary>
+                    <div class="sp-menu-list">
+                        <a href="/money/delete/{{ i.id }}" class="danger" onclick="return confirm('この収入を削除しますか？')">削除する</a>
+                    </div>
+                </details>
+                {% else %}<div style="width:36px;"></div>{% endif %}
             </div>
             {% endfor %}
             {% else %}
@@ -100,5 +107,6 @@
         {% endif %}
     </div>
     {% include "_job_nav.html" %}
+    {% include "_menu_js.html" %}
 </body>
 </html>

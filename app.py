@@ -693,31 +693,30 @@ def parttime():
     migrate_old_parttime(conn, cursor)
     places = get_places(cursor)
     place_map = {pl["id"]: pl for pl in places}
-    rules = load_wage_rules(cursor)
     p = ph()
+    cursor.execute(f"SELECT date FROM job_shifts WHERE user_id={p}", (get_user_id(),))
+    counts = {}
+    for r in fetchall_as_dict(cursor):
+        ym = str(r["date"])[:7]
+        counts[ym] = counts.get(ym, 0) + 1
     cursor.execute(f"SELECT * FROM job_shifts WHERE user_id={p} AND date LIKE {p} ORDER BY date, start_time", (get_user_id(), f"{month}%"))
     shifts = fetchall_as_dict(cursor)
     conn.close()
     today = date.today().isoformat()
-    total = 0
-    done = 0
-    hours = 0
     rows = []
     for s in shifts:
         pl = place_map.get(s["job_place_id"])
         if not pl:
             continue
-        pay, _, work = shift_pay(s, pl, rules)
-        s.update({"pay": pay, "work_hours": work, "weekday": weekday_ja(s["date"]), "place_name": pl["name"],
-                  "breaks": shift_breaks(s), "future": s["date"] > today})
-        total += pay
-        hours += work
-        if s["date"] <= today:
-            done += pay
+        status = "past" if s["date"] < today else ("today" if s["date"] == today else "future")
+        s.update({"weekday": weekday_ja(s["date"]), "place_name": pl["name"], "status": status})
         rows.append(s)
+    # 月のタブ（選んだ月の前後4か月）
+    this_month = today[:7]
+    tabs = [{"month": m, "label": f"{int(m[5:])}月", "year": m[:4], "count": counts.get(m, 0),
+             "current": m == month, "this": m == this_month} for m in (shift_month(month, k) for k in range(-4, 5))]
     return render_template("parttime.html", shifts=rows, places=places, month=month, month_name=month_label(month),
-                           prev_month=shift_month(month, -1), next_month=shift_month(month, 1),
-                           total=total, done=done, hours=round(hours, 2), today=today)
+                           tabs=tabs, today=today, this_month=this_month)
 
 def _shift_form_page(shift=None, error=None, form=None):
     conn = get_db_connection()
@@ -991,7 +990,8 @@ def job_shifts(place_id):
                            prev_month=shift_month(month, -1), next_month=shift_month(month, 1),
                            total_pay=total_pay, total_work_hours=round(total_work_hours, 2),
                            received=records[0] if records else None,
-                           rules_text=wage_rules_text(rules.get(place_id, [])), cycle=cycle_text(place))
+                           rules_text=wage_rules_text(rules.get(place_id, [])), cycle=cycle_text(place),
+                           today=date.today().isoformat())
 
 @app.route("/jobs/<int:place_id>/shifts/add")
 def add_job_shift(place_id):

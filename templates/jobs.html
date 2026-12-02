@@ -17,15 +17,20 @@
             <ul class="sp-list">
                 {% for pl in places %}
                 <li>
-                    <div>
+                    <div style="min-width:0;">
                         <div><strong>{{ pl.name }}</strong></div>
                         <div class="sp-muted">時給 {{ "{:,}".format(pl.hourly_wage) }}円（深夜は25%増し）</div>
                         {% for t in pl.rules_text %}<div class="sp-muted">・{{ t }}</div>{% endfor %}
                         <div class="sp-muted">・{{ pl.cycle_text }}</div>
                     </div>
-                    <div class="sp-actions">
-                        <a href="/jobs/{{ pl.id }}/shifts" class="sp-btn sp-light" style="white-space:nowrap;">シフト</a>
-                    </div>
+                    <details class="sp-menu">
+                        <summary aria-label="{{ pl.name }} のメニュー">⋯</summary>
+                        <div class="sp-menu-list">
+                            <a href="/jobs/{{ pl.id }}/shifts">この会社のシフト</a>
+                            <a href="/jobs/edit/{{ pl.id }}">修正する</a>
+                            <a href="/jobs/delete/{{ pl.id }}" class="danger" onclick="return confirm('{{ pl.name }} を削除しますか？シフトと給料の記録も全部消えます。')">削除する</a>
+                        </div>
+                    </details>
                 </li>
                 {% endfor %}
             </ul>
@@ -36,24 +41,8 @@
 
         <a href="/jobs/add" class="sp-btn sp-wide">＋ バイト先を追加</a>
         <p style="margin-top:14px; text-align:center;"><a href="/salary" class="sp-link">給料を見る →</a></p>
-
-        {% if places %}
-        <div class="sp-box" style="margin-top:20px;">
-            <h2>バイト先の編集・削除</h2>
-            <ul class="sp-list">
-                {% for pl in places %}
-                <li>
-                    <span>{{ pl.name }}</span>
-                    <span class="sp-actions">
-                        <a href="/jobs/edit/{{ pl.id }}" class="sp-link">編集</a>
-                        <a href="/jobs/delete/{{ pl.id }}" class="sp-del" onclick="return confirm('{{ pl.name }} を削除しますか？シフトと給料の記録も消えます。')">削除</a>
-                    </span>
-                </li>
-                {% endfor %}
-            </ul>
-        </div>
-        {% endif %}
     </div>
     {% include "_job_nav.html" %}
+    {% include "_menu_js.html" %}
 </body>
 </html>

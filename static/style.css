@@ -1000,3 +1000,13 @@ body {
 .sp-list li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 12px 0; border-bottom: 1px solid #eee; }
 .sp-list li:last-child { border-bottom: none; }
 .sp-actions { display: flex; gap: 12px; flex-wrap: wrap; }
+
+/* ===== 「⋯」メニュー ===== */
+.sp-menu { position: relative; flex-shrink: 0; }
+.sp-menu > summary { list-style: none; cursor: pointer; width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; border-radius: 50%; color: #666; font-size: 1.3rem; line-height: 1; user-select: none; }
+.sp-menu > summary::-webkit-details-marker { display: none; }
+.sp-menu > summary:hover, .sp-menu[open] > summary { background: #eef2ef; }
+.sp-menu-list { position: absolute; right: 0; top: 38px; z-index: 50; background: #fff; border: 1px solid #e0e4e1; border-radius: 10px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12); min-width: 190px; padding: 4px 0; }
+.sp-menu-list a { display: block; padding: 11px 14px; color: #222; text-decoration: none; font-size: 0.95rem; white-space: nowrap; }
+.sp-menu-list a:hover { background: #f4f7f5; }
+.sp-menu-list a.danger { color: #c0392b; }

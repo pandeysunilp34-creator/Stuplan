@@ -6,16 +6,34 @@
     <title>StuPlan - シフト</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
     <style>
-        .shift-item { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 12px 0; border-bottom: 1px solid #eee; text-decoration: none; color: inherit; }
-        .shift-item:last-child { border-bottom: none; }
-        .shift-date { width: 56px; flex-shrink: 0; }
-        .shift-date b { font-size: 1.05rem; }
-        .shift-main { flex: 1; min-width: 0; }
-        .shift-main .place { font-weight: 600; }
-        .shift-pay { text-align: right; white-space: nowrap; }
-        .shift-item.future .shift-pay { color: #888; }
-        .tag { font-size: 0.7rem; background: #eef2ef; color: #557; border-radius: 4px; padding: 1px 5px; margin-left: 4px; }
-        .top-links { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+        .tabs { display: flex; gap: 8px; overflow-x: auto; padding: 2px 2px 10px; margin-bottom: 6px; scrollbar-width: none; }
+        .tabs::-webkit-scrollbar { display: none; }
+        .tab { flex-shrink: 0; text-align: center; text-decoration: none; color: #333; background: #fff; border: 1px solid #d6ddd8; border-radius: 10px; padding: 7px 12px; min-width: 64px; }
+        .tab .y { display: block; font-size: 0.65rem; color: #999; }
+        .tab .m { font-weight: 700; }
+        .tab .n { display: block; font-size: 0.7rem; color: #2e8b57; }
+        .tab .n.zero { color: #bbb; }
+        .tab.this { border-color: #2e8b57; }
+        .tab.current { background: #2e8b57; border-color: #2e8b57; color: #fff; }
+        .tab.current .y, .tab.current .n { color: #e6f4ec; }
+
+        .list { display: flex; flex-direction: column; gap: 8px; }
+        .shift { display: flex; align-items: center; gap: 10px; background: #fff; border: 1px solid #e3e6e3; border-radius: 10px; padding: 10px 6px 10px 12px; }
+        .shift .d { width: 52px; flex-shrink: 0; }
+        .shift .d b { font-size: 1.05rem; }
+        .shift .main { flex: 1; min-width: 0; }
+        .shift .place { font-weight: 600; }
+        .shift .time { font-size: 1rem; }
+        .badge { font-size: 0.7rem; border-radius: 4px; padding: 1px 6px; margin-left: 4px; vertical-align: middle; }
+        .badge.rep { background: #eef2ef; color: #557; }
+        .badge.done { background: #e4e6e5; color: #777; }
+        .badge.now { background: #2e8b57; color: #fff; }
+        /* 終わった日はグレー、今日は緑の枠 */
+        .shift.past { background: #f0f1f0; border-color: #e6e8e6; color: #8a8f8b; }
+        .shift.past .place, .shift.past .time { color: #8a8f8b; }
+        .shift.past .sp-sat, .shift.past .sp-sun { color: #9aa0a6; }
+        .shift.today { border: 2px solid #2e8b57; background: #f4fbf7; }
+        .links { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 16px; }
     </style>
 </head>
 <body class="sp-body">
@@ -24,54 +42,63 @@
         <h1>シフト</h1>
     </div>
     <div class="sp-wrap">
-        <div class="sp-month">
-            <a href="?month={{ prev_month }}">← 前の月</a>
-            <strong>{{ month_name }}</strong>
-            <a href="?month={{ next_month }}">次の月 →</a>
-        </div>
+        <nav class="tabs" id="tabs" aria-label="月を選ぶ">
+            {% for t in tabs %}
+            <a href="?month={{ t.month }}" class="tab{% if t.current %} current{% endif %}{% if t.this %} this{% endif %}" {% if t.current %}aria-current="page"{% endif %}>
+                <span class="y">{{ t.year }}年</span>
+                <span class="m">{{ t.label }}</span>
+                <span class="n{% if not t.count %} zero{% endif %}">{{ t.count }}件</span>
+            </a>
+            {% endfor %}
+        </nav>
 
-        <div class="sp-box">
-            <div class="sp-muted">{{ month_name }}の給料（計算）</div>
-            <div class="sp-big">{{ "{:,}".format(total) }}円</div>
-            <div class="sp-muted">
-                {{ shifts|length }}日 ／ 実働 {{ hours }}時間
-                {% if done != total %}<br>今日まで {{ "{:,}".format(done) }}円 ／ 予定も入れて {{ "{:,}".format(total) }}円{% endif %}
-            </div>
-        </div>
-
-        <a href="/parttime/add" class="sp-btn sp-wide">＋ シフトを追加</a>
-
-        <div class="sp-box" style="margin-top:14px;">
-            {% if shifts %}
+        <div class="list">
             {% for s in shifts %}
-            <a href="/parttime/edit/{{ s.id }}" class="shift-item{% if s.future %} future{% endif %}">
-                <div class="shift-date">
+            <div class="shift {{ s.status }}">
+                <div class="d">
                     <b>{{ s.date[5:7]|int }}/{{ s.date[8:10]|int }}</b>
                     <div class="{% if s.weekday == '土' %}sp-sat{% elif s.weekday == '日' %}sp-sun{% else %}sp-muted{% endif %}">({{ s.weekday }})</div>
                 </div>
-                <div class="shift-main">
-                    <div class="place">{{ s.place_name }}{% if s.repeat_group %}<span class="tag">毎週</span>{% endif %}</div>
-                    <div class="sp-muted">{{ s.start_time }}〜{{ s.end_time }}{% if s.breaks %} ／ 休憩 {{ s.break_minutes }}分{% elif s.break_minutes %} ／ 休憩 {{ s.break_minutes }}分{% endif %}</div>
-                    {% if s.memo %}<div class="sp-muted">{{ s.memo }}</div>{% endif %}
+                <div class="main">
+                    <div class="place">{{ s.place_name }}
+                        {% if s.status == 'past' %}<span class="badge done">済</span>{% elif s.status == 'today' %}<span class="badge now">今日</span>{% endif %}
+                        {% if s.repeat_group %}<span class="badge rep">毎週</span>{% endif %}
+                    </div>
+                    <div class="time">{{ s.start_time }}〜{{ s.end_time }}</div>
+                    {% if s.break_minutes or s.memo %}
+                    <div class="sp-muted">{% if s.break_minutes %}休憩 {{ s.break_minutes }}分{% endif %}{% if s.break_minutes and s.memo %} ／ {% endif %}{{ s.memo or '' }}</div>
+                    {% endif %}
                 </div>
-                <div class="shift-pay">
-                    <div>{{ "{:,}".format(s.pay) }}円</div>
-                    <div class="sp-muted">{{ s.work_hours }}h</div>
-                </div>
-            </a>
-            {% endfor %}
-            <p class="sp-muted" style="margin-top:8px;">シフトをタップすると、時間や休憩を直せます。</p>
+                <details class="sp-menu">
+                    <summary aria-label="{{ s.date }} のメニュー">⋯</summary>
+                    <div class="sp-menu-list">
+                        <a href="/parttime/edit/{{ s.id }}">修正する</a>
+                        <a href="/parttime/delete/{{ s.id }}" class="danger" onclick="return confirm('{{ s.date[5:7]|int }}/{{ s.date[8:10]|int }} のシフトを削除しますか？')">削除する</a>
+                        {% if s.repeat_group %}
+                        <a href="/parttime/delete_repeat/{{ s.id }}" class="danger" onclick="return confirm('この日以降のくり返しシフトを全部削除しますか？')">この日以降のくり返しを削除</a>
+                        {% endif %}
+                    </div>
+                </details>
+            </div>
             {% else %}
-            <p class="sp-muted">この月のシフトはまだありません。</p>
-            {% endif %}
+            <div class="sp-box"><p class="sp-muted">{{ month_name }}のシフトはまだありません。</p></div>
+            {% endfor %}
         </div>
 
-        <div class="top-links">
-            <a href="/jobs" class="sp-link">バイト先と時給の設定</a>
-            <a href="/money?month={{ month }}" class="sp-link">お金</a>
+        <a href="/parttime/add" class="sp-btn sp-wide" style="margin-top:14px;">＋ シフトを追加</a>
+
+        <div class="links">
+            <a href="/jobs" class="sp-link">バイト先と時給</a>
+            <a href="/money" class="sp-link">お金</a>
             <a href="/salary" class="sp-link">給料を見る →</a>
         </div>
     </div>
     {% include "_job_nav.html" %}
+    {% include "_menu_js.html" %}
+    <script>
+        // 選んでいる月のタブが見える位置までスクロール
+        var cur = document.querySelector('.tab.current');
+        if (cur) cur.scrollIntoView({ inline: 'center', block: 'nearest' });
+    </script>
 </body>
 </html>
