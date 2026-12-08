@@ -9,7 +9,7 @@
 <body>
     <header class="main-header">
         <h1>StuPlan</h1>
-        <p>{% if lang == 'en' %}Profile{% elif lang == 'np' %}प्रोफाइल{% else %}プロフィール{% endif %}</p>
+        <p>{% if lang == 'en' %}Profile{% else %}プロフィール{% endif %}</p>
     </header>
 
     <main class="container schedule-container" style="max-width:500px;">
@@ -23,25 +23,25 @@
                 </div>
                 <h2 style="font-size:1.4rem; color:#1a1a1a;">{{ user.username }}</h2>
                 <p style="color:#888; font-size:0.85rem; margin-top:4px;">
-                    {% if lang == 'en' %}Member since{% elif lang == 'np' %}सदस्य भएको{% else %}登録日{% endif %}：{{ user.created_at[:10] if user.created_at else '----' }}
+                    {% if lang == 'en' %}Member since{% else %}登録日{% endif %}：{{ user.created_at[:10] if user.created_at else '----' }}
                 </p>
             </div>
 
             <div style="border-top:1px solid #eee; padding-top:16px;">
                 <div style="display:flex; justify-content:space-between; padding:10px 0; border-bottom:1px solid #f0f0f0;">
-                    <span style="color:#666; font-size:0.9rem;">{% if lang == 'en' %}Username{% elif lang == 'np' %}प्रयोगकर्ता{% else %}ユーザー名{% endif %}</span>
+                    <span style="color:#666; font-size:0.9rem;">{% if lang == 'en' %}Username{% else %}ユーザー名{% endif %}</span>
                     <span style="font-weight:bold; color:#1a1a1a;">{{ user.username }}</span>
                 </div>
                 <div style="display:flex; justify-content:space-between; padding:10px 0; border-bottom:1px solid #f0f0f0;">
-                    <span style="color:#666; font-size:0.9rem;">{% if lang == 'en' %}Schedule{% elif lang == 'np' %}तालिका{% else %}スケジュール{% endif %}</span>
+                    <span style="color:#666; font-size:0.9rem;">{% if lang == 'en' %}Schedule{% else %}スケジュール{% endif %}</span>
                     <span style="font-weight:bold; color:#2e8b57;">{{ schedule_count }}{% if lang == 'en' %} items{% else %}件{% endif %}</span>
                 </div>
                 <div style="display:flex; justify-content:space-between; padding:10px 0; border-bottom:1px solid #f0f0f0;">
-                    <span style="color:#666; font-size:0.9rem;">{% if lang == 'en' %}Homework{% elif lang == 'np' %}गृहकार्य{% else %}宿題{% endif %}</span>
+                    <span style="color:#666; font-size:0.9rem;">{% if lang == 'en' %}Homework{% else %}宿題{% endif %}</span>
                     <span style="font-weight:bold; color:#2e8b57;">{{ homework_count }}{% if lang == 'en' %} items{% else %}件{% endif %}</span>
                 </div>
                 <div style="display:flex; justify-content:space-between; padding:10px 0;">
-                    <span style="color:#666; font-size:0.9rem;">{% if lang == 'en' %}Part-time Job{% elif lang == 'np' %}काम{% else %}アルバイト{% endif %}</span>
+                    <span style="color:#666; font-size:0.9rem;">{% if lang == 'en' %}Part-time Job{% else %}アルバイト{% endif %}</span>
                     <span style="font-weight:bold; color:#2e8b57;">{{ parttime_count }}{% if lang == 'en' %} items{% else %}件{% endif %}</span>
                 </div>
             </div>
@@ -50,7 +50,7 @@
         <!-- パスワード変更 -->
         <section class="card" style="margin-bottom:16px;">
             <h3 style="font-size:1rem; color:#1a1a1a; margin-bottom:16px;">
-                🔐 {% if lang == 'en' %}Change Password{% elif lang == 'np' %}पासवर्ड परिवर्तन{% else %}パスワード変更{% endif %}
+                🔐 {% if lang == 'en' %}Change Password{% else %}パスワード変更{% endif %}
             </h3>
 
             {% if pw_error %}
@@ -61,14 +61,14 @@
             {% endif %}
 
             <form method="POST" action="/profile/change_password" class="add-form">
-                <label>{% if lang == 'en' %}Current Password{% elif lang == 'np' %}हालको पासवर्ड{% else %}現在のパスワード{% endif %}</label>
+                <label>{% if lang == 'en' %}Current Password{% else %}現在のパスワード{% endif %}</label>
                 <input type="password" name="current_password" required>
-                <label>{% if lang == 'en' %}New Password{% elif lang == 'np' %}नयाँ पासवर्ड{% else %}新しいパスワード{% endif %}</label>
+                <label>{% if lang == 'en' %}New Password{% else %}新しいパスワード{% endif %}</label>
                 <input type="password" name="new_password" placeholder="6文字以上" required>
-                <label>{% if lang == 'en' %}Confirm New Password{% elif lang == 'np' %}नयाँ पासवर्ड पुष्टि{% else %}新しいパスワード（確認）{% endif %}</label>
+                <label>{% if lang == 'en' %}Confirm New Password{% else %}新しいパスワード（確認）{% endif %}</label>
                 <input type="password" name="new_password_confirm" required>
                 <button type="submit">
-                    {% if lang == 'en' %}Change Password{% elif lang == 'np' %}पासवर्ड परिवर्तन{% else %}パスワードを変更する{% endif %}
+                    {% if lang == 'en' %}Change Password{% else %}パスワードを変更する{% endif %}
                 </button>
             </form>
         </section>
@@ -76,18 +76,24 @@
         <!-- 言語変更 -->
         <section class="card" style="margin-bottom:16px;">
             <h3 style="font-size:1rem; color:#1a1a1a; margin-bottom:16px;">
-                🌐 {% if lang == 'en' %}Change Language{% elif lang == 'np' %}भाषा परिवर्तन{% else %}言語変更{% endif %}
+                🌐 {% if lang == 'en' %}Change Language{% else %}言語変更{% endif %}
             </h3>
             <div style="display:flex; gap:10px; flex-wrap:wrap;">
                 <a href="/set_language_stay/ja" style="flex:1; text-align:center; padding:12px; background:{% if lang == 'ja' %}#2e8b57{% else %}#f5f5f5{% endif %}; color:{% if lang == 'ja' %}white{% else %}#333{% endif %}; border-radius:8px; text-decoration:none; font-size:0.9rem;">🇯🇵 日本語</a>
                 <a href="/set_language_stay/en" style="flex:1; text-align:center; padding:12px; background:{% if lang == 'en' %}#2e8b57{% else %}#f5f5f5{% endif %}; color:{% if lang == 'en' %}white{% else %}#333{% endif %}; border-radius:8px; text-decoration:none; font-size:0.9rem;">🇬🇧 English</a>
-                <a href="/set_language_stay/np" style="flex:1; text-align:center; padding:12px; background:{% if lang == 'np' %}#2e8b57{% else %}#f5f5f5{% endif %}; color:{% if lang == 'np' %}white{% else %}#333{% endif %}; border-radius:8px; text-decoration:none; font-size:0.9rem;">🇳🇵 नेपाली</a>
             </div>
+        </section>
+
+        <!-- データのバックアップ -->
+        <section class="card" style="margin-bottom:16px;">
+            <h3 style="font-size:1rem; color:#1a1a1a; margin-bottom:8px;">💾 {% if lang == 'en' %}Back up my data{% else %}データのバックアップ{% endif %}</h3>
+            <p style="color:#666; font-size:0.85rem; margin-bottom:12px;">{% if lang == 'en' %}Download all your schedules, homework, shifts and income as one file. Keep it somewhere safe.{% else %}予定・宿題・シフト・給料・収入を1つのファイルでダウンロードします。月に1回くらい保存しておくと安心です。{% endif %}</p>
+            <a href="/backup/download" class="sp-btn sp-light sp-wide">{% if lang == 'en' %}Download (JSON){% else %}ダウンロード（JSON）{% endif %}</a>
         </section>
 
         <!-- ログアウト -->
         <a href="/logout" style="display:block; text-align:center; padding:14px; background:#c0392b; color:white; border-radius:8px; text-decoration:none; font-size:1rem; font-weight:bold;">
-            {% if lang == 'en' %}Logout{% elif lang == 'np' %}लगआउट{% else %}ログアウト{% endif %}
+            {% if lang == 'en' %}Logout{% else %}ログアウト{% endif %}
         </a>
 
     </main>

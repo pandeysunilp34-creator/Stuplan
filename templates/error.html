@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>StuPlan - {{ title }}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body class="sp-body">
+    <div class="sp-top">
+        <a href="/home">← ホーム</a>
+        <h1>StuPlan</h1>
+    </div>
+    <div class="sp-wrap" style="text-align:center;">
+        <div class="sp-box" style="padding:28px 18px;">
+            <div style="font-size:2.6rem;">{% if code == 404 %}🔍{% else %}🛠️{% endif %}</div>
+            <h2 style="font-size:1.15rem; margin:10px 0 8px;">{{ title }}</h2>
+            <p class="sp-muted" style="margin-bottom:18px;">{{ message }}</p>
+            <a href="/home" class="sp-btn sp-wide">ホームに戻る</a>
+            <p style="margin-top:12px;"><a href="javascript:history.back()" class="sp-link">前の画面に戻る</a></p>
+            <p class="sp-muted" style="margin-top:16px; font-size:0.75rem;">エラー番号：{{ code }}</p>
+        </div>
+    </div>
+</body>
+</html>

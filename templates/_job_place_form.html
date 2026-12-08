@@ -12,8 +12,8 @@
     .rule-del { background: none; border: none; color: #c0392b; font-size: 0.85rem; cursor: pointer; padding: 0; margin-top: 8px; }
     .err { background: #fdecea; color: #b03a2e; border-radius: 8px; padding: 10px; margin-bottom: 12px; }
     #rulesBox[hidden] { display: none; }
-    .cycle { display: grid; grid-template-columns: 1fr auto 1fr 1fr auto; gap: 6px; align-items: center; }
-    .cycle select { min-width: 0; padding: 10px 6px; }
+    .cycle { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .cycle select { flex: 1 1 72px; min-width: 72px; padding: 10px 6px; }
 </style>
 {% if error %}<div class="err">{{ error }}</div>{% endif %}
 <form method="POST" class="sp-box sp-form">

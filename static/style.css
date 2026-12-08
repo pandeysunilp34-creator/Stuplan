@@ -1010,3 +1010,24 @@ body {
 .sp-menu-list a { display: block; padding: 11px 14px; color: #222; text-decoration: none; font-size: 0.95rem; white-space: nowrap; }
 .sp-menu-list a:hover { background: #f4f7f5; }
 .sp-menu-list a.danger { color: #c0392b; }
+
+/* ===== 読み込み中のバー ===== */
+#sp-loading { position: fixed; top: 0; left: 0; height: 3px; width: 0; background: #2e8b57; z-index: 9999; opacity: 0; transition: width 8s cubic-bezier(.1,.7,.2,1), opacity .2s; }
+#sp-loading.on { width: 90%; opacity: 1; }
+
+/* ===== 古い画面をシンプルなデザインにそろえる ===== */
+.main-header { text-align: left; padding: 14px 16px; }
+.main-header h1 { font-size: 0.85rem; font-weight: 400; letter-spacing: 0; opacity: 0.85; }
+.main-header p { margin-top: 4px; font-size: 1.2rem; font-weight: 700; opacity: 1; }
+.container { margin: 0 auto; padding: 16px 16px 96px; gap: 14px; }
+.schedule-container { max-width: 640px; }
+.card { border: 1px solid #e3e6e3; border-radius: 10px; box-shadow: none; padding: 14px; }
+.card:hover { transform: none; }
+.card h2 { font-size: 0.95rem; color: #333; }
+.back-link { margin-bottom: 4px; font-size: 0.85rem; }
+.add-link { display: block; margin-top: 14px; background: #2e8b57; color: #fff; text-align: center; border-radius: 8px; padding: 11px 16px; font-size: 0.95rem; }
+.add-link:hover { text-decoration: none; background: #276f47; }
+.main-footer { display: none; }
+.schedule-item, .homework-item, .notification-item { align-items: center; }
+.homework-item.done, .schedule-item.past { opacity: 0.55; }
+.empty-note { color: #888; font-size: 0.9rem; padding: 10px 0; }

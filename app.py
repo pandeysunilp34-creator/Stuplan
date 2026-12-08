@@ -108,6 +108,16 @@ def get_schedules(keyword=None):
     conn.close()
     return rows
 
+def _schedule_datetime(form):
+    """予定の日付と時刻を 'YYYY-MM-DD HH:MM' にまとめる"""
+    d = (form.get("date") or "").strip()
+    t_ = (form.get("time") or "").strip()
+    try:
+        date.fromisoformat(d)
+        return f"{d} {t_}".strip()
+    except ValueError:
+        return t_
+
 def get_schedule_by_id(schedule_id):
     conn = get_db_connection()
     cursor = conn.cursor()
@@ -443,6 +453,58 @@ def parse_old_date(value, default_year=2026):
     except Exception:
         return None
 
+# ===================== 共通（ログイン確認・言語・エラー画面） =====================
+PUBLIC_PATHS = ("/", "/language", "/login", "/register", "/logout", "/sw.js", "/manifest.json")
+
+@app.before_request
+def _require_login():
+    # 言語は日本語と英語だけ（前にネパール語を選んだ人は日本語に）
+    if session.get("lang") not in (None, "ja", "en"):
+        session["lang"] = "ja"
+    path = request.path
+    if path in PUBLIC_PATHS or path.startswith("/static/") or path.startswith("/set_language/"):
+        return None
+    if "user_id" not in session:
+        return redirect("/login")
+    return None
+
+@app.after_request
+def _after(resp):
+    try:
+        if resp.mimetype == "text/html" and not resp.direct_passthrough:
+            html = resp.get_data(as_text=True)
+            if session.get("lang") == "en":
+                from i18n_en import translate_html
+                html = translate_html(html)
+            if "</body>" in html and "/static/loading.js" not in html:
+                html = html.replace("</body>", '<script src="/static/loading.js" defer></script>\n</body>', 1)
+            resp.set_data(html)
+    except Exception:
+        pass
+    return resp
+
+def _error_page(code, title_ja, msg_ja):
+    return render_template("error.html", code=code, title=title_ja, message=msg_ja), code
+
+@app.errorhandler(404)
+def _not_found(e):
+    return _error_page(404, "ページが見つかりません", "URLが間違っているか、ページが削除された可能性があります。")
+
+@app.errorhandler(500)
+def _server_error(e):
+    import traceback
+    traceback.print_exc()
+    return _error_page(500, "問題が起きました", "少し時間をおいて、もう一度お試しください。何度も起きる場合は管理者に知らせてください。")
+
+@app.errorhandler(Exception)
+def _any_error(e):
+    from werkzeug.exceptions import HTTPException
+    if isinstance(e, HTTPException):
+        return e
+    import traceback
+    traceback.print_exc()
+    return _error_page(500, "問題が起きました", "少し時間をおいて、もう一度お試しください。何度も起きる場合は管理者に知らせてください。")
+
 @app.route("/")
 def index():
     if "lang" not in session:
@@ -455,9 +517,9 @@ def language():
 
 @app.route("/set_language/<lang>")
 def set_language(lang):
-    if lang in ["ja", "en", "np"]:
+    if lang in ["ja", "en"]:
         session["lang"] = lang
-    return redirect("/login")
+    return redirect("/home" if "user_id" in session else "/login")
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
@@ -476,7 +538,7 @@ def login():
             session["username"] = user["username"]
             return redirect("/home")
         else:
-            error = {"ja": "ユーザー名またはパスワードが違います", "en": "Incorrect username or password", "np": "प्रयोगकर्ता नाम वा पासवर्ड गलत छ"}.get(lang)
+            error = {"ja": "ユーザー名またはパスワードが違います", "en": "Incorrect username or password"}.get(lang)
             return render_template("login.html", error=error, lang=lang)
     return render_template("login.html", lang=lang)
 
@@ -497,7 +559,7 @@ def register():
             return redirect("/login")
         except Exception:
             conn.close()
-            error = {"ja": "そのユーザー名はすでに使われています", "en": "Username already taken", "np": "त्यो प्रयोगकर्ता नाम पहिले नै प्रयोग भइसकेको छ"}.get(lang)
+            error = {"ja": "そのユーザー名はすでに使われています", "en": "Username already taken"}.get(lang)
             return render_template("register.html", error=error, lang=lang)
     return render_template("register.html", lang=lang)
 
@@ -517,7 +579,24 @@ def home():
     homework_count = sum(1 for h in homeworks if not h["done"])
     homework_due = sum(1 for h in homeworks if not h["done"] and str(h.get("deadline") or "")[:10] <= today_s)
     notification_count = len(get_notifications())
+    tomorrow_s = (today + timedelta(days=1)).isoformat()
+    week_start = today - timedelta(days=today.weekday())
+    week_end = week_start + timedelta(days=6)
+    ws, we = week_start.isoformat(), week_end.isoformat()
+    schedules_all = get_schedules()
+    today_schedules = sorted([x for x in schedules_all if str(x.get("time") or "")[:10] == today_s], key=lambda x: str(x.get("time")))
+    tomorrow_schedules = sorted([x for x in schedules_all if str(x.get("time") or "")[:10] == tomorrow_s], key=lambda x: str(x.get("time")))
+    tomorrow_homework = [h for h in homeworks if not h["done"] and str(h.get("deadline") or "")[:10] == tomorrow_s]
+    week_homework = sum(1 for h in homeworks if not h["done"] and ws <= str(h.get("deadline") or "")[:10] <= we)
+    week_schedules = sum(1 for x in schedules_all if ws <= str(x.get("time") or "")[:10] <= we)
     shifts_all = get_parttime_jobs()   # 古いデータの移行もここで行われる
+    tomorrow_shifts = sorted([r for r in shifts_all if str(r.get("date"))[:10] == tomorrow_s], key=lambda r: r.get("start") or "")
+    week_shifts = [r for r in shifts_all if ws <= str(r.get("date"))[:10] <= we]
+    week_hours = 0
+    for r in week_shifts:
+        a, b = _to_min(r.get("start")), _to_min(r.get("end"))
+        if a is not None and b is not None:
+            week_hours += ((b - a) % 1440) / 60
     month_shift_count = sum(1 for r in shifts_all if str(r.get("date"))[:7] == today_s[:7])
     today_shifts = sorted([r for r in shifts_all if str(r.get("date"))[:10] == today_s], key=lambda r: r.get("start") or "")
     next_pay = None
@@ -536,24 +615,30 @@ def home():
     return render_template("home.html", lang=lang, t=t, today=today, weekday=weekday_ja(today_s),
                            schedule_count=schedule_count, homework_count=homework_count, homework_due=homework_due,
                            month_shift_count=month_shift_count, today_shifts=today_shifts,
-                           notification_count=notification_count, next_pay=next_pay, month_income=month_income)
+                           notification_count=notification_count, next_pay=next_pay, month_income=month_income,
+                           today_schedules=today_schedules, tomorrow_schedules=tomorrow_schedules,
+                           tomorrow_shifts=tomorrow_shifts, tomorrow_homework=tomorrow_homework,
+                           tomorrow=today + timedelta(days=1), tomorrow_weekday=weekday_ja(tomorrow_s),
+                           week_shift_count=len(week_shifts), week_hours=round(week_hours, 1),
+                           week_homework=week_homework, week_schedules=week_schedules,
+                           week_range=f"{week_start.month}/{week_start.day}〜{week_end.month}/{week_end.day}")
 
 @app.route("/schedule")
 def schedule():
     lang = session.get("lang", "ja")
     t = TRANSLATIONS.get(lang, TRANSLATIONS["ja"])
-    keyword = request.args.get("q", "")
+    keyword = request.args.get("q") or request.args.get("keyword") or ""
     schedules = get_schedules(keyword if keyword else None)
-    return render_template("schedule.html", schedules=schedules, lang=lang, t=t, keyword=keyword)
+    return render_template("schedule.html", schedules=schedules, lang=lang, t=t, keyword=keyword, today=date.today().isoformat())
 
 @app.route("/schedule/add", methods=["GET", "POST"])
 def add_schedule():
     lang = session.get("lang", "ja")
     t = TRANSLATIONS.get(lang, TRANSLATIONS["ja"])
     if request.method == "POST":
-        time = request.form["time"]
+        time = _schedule_datetime(request.form)
         title = request.form["title"]
-        place = request.form["place"]
+        place = request.form.get("place", "")
         conn = get_db_connection()
         cursor = conn.cursor()
         cursor.execute(f"INSERT INTO schedules (time, title, place, user_id) VALUES ({ph(4)})", (time, title, place, get_user_id()))
@@ -570,9 +655,9 @@ def edit_schedule(schedule_id):
     if not schedule:
         return redirect("/schedule")
     if request.method == "POST":
-        time = request.form["time"]
+        time = _schedule_datetime(request.form)
         title = request.form["title"]
-        place = request.form["place"]
+        place = request.form.get("place", "")
         conn = get_db_connection()
         cursor = conn.cursor()
         p = ph()
@@ -580,7 +665,7 @@ def edit_schedule(schedule_id):
         conn.commit()
         conn.close()
         return redirect("/schedule")
-    return render_template("edit_schedule.html", schedule=schedule, lang=lang, t=t)
+    return render_template("edit_schedule.html", schedule=schedule, item=schedule, lang=lang, t=t)
 
 @app.route("/schedule/delete/<int:schedule_id>")
 def delete_schedule(schedule_id):
@@ -633,7 +718,7 @@ def edit_homework(homework_id):
         conn.commit()
         conn.close()
         return redirect("/homework")
-    return render_template("edit_homework.html", homework=homework, lang=lang, t=t)
+    return render_template("edit_homework.html", homework=homework, item=homework, lang=lang, t=t)
 
 @app.route("/homework/toggle/<int:homework_id>")
 def toggle_homework(homework_id):
@@ -1539,25 +1624,47 @@ def change_password():
     parttime_count = cursor.fetchone()[0]
     if not check_password_hash(user["password"], current_password):
         conn.close()
-        pw_error = {"ja": "現在のパスワードが違います", "en": "Current password is incorrect", "np": "हालको पासवर्ड गलत छ"}.get(lang)
+        pw_error = {"ja": "現在のパスワードが違います", "en": "Current password is incorrect"}.get(lang)
         return render_template("profile.html", user=user, schedule_count=schedule_count, homework_count=homework_count, parttime_count=parttime_count, lang=lang, pw_error=pw_error, pw_success=None)
     if len(new_password) < 6:
         conn.close()
-        pw_error = {"ja": "新しいパスワードは6文字以上にしてください", "en": "New password must be at least 6 characters", "np": "नयाँ पासवर्ड कम्तीमा ६ अक्षर हुनुपर्छ"}.get(lang)
+        pw_error = {"ja": "新しいパスワードは6文字以上にしてください", "en": "New password must be at least 6 characters"}.get(lang)
         return render_template("profile.html", user=user, schedule_count=schedule_count, homework_count=homework_count, parttime_count=parttime_count, lang=lang, pw_error=pw_error, pw_success=None)
     if new_password != new_password_confirm:
         conn.close()
-        pw_error = {"ja": "新しいパスワードが一致しません", "en": "New passwords do not match", "np": "नयाँ पासवर्ड मेल खाएन"}.get(lang)
+        pw_error = {"ja": "新しいパスワードが一致しません", "en": "New passwords do not match"}.get(lang)
         return render_template("profile.html", user=user, schedule_count=schedule_count, homework_count=homework_count, parttime_count=parttime_count, lang=lang, pw_error=pw_error, pw_success=None)
     cursor.execute(f"UPDATE users SET password = {p} WHERE id = {p}", (generate_password_hash(new_password), uid))
     conn.commit()
     conn.close()
-    pw_success = {"ja": "パスワードを変更しました", "en": "Password changed successfully", "np": "पासवर्ड परिवर्तन भयो"}.get(lang)
+    pw_success = {"ja": "パスワードを変更しました", "en": "Password changed successfully"}.get(lang)
     user["password"] = generate_password_hash(new_password)
     return render_template("profile.html", user=user, schedule_count=schedule_count, homework_count=homework_count, parttime_count=parttime_count, lang=lang, pw_error=None, pw_success=pw_success)
 
+# ---------- データのバックアップ（自分のデータをダウンロード） ----------
+BACKUP_TABLES = ["schedules", "homeworks", "notifications", "job_places", "job_wage_rules", "job_shifts", "salary_records", "other_incomes"]
+
+@app.route("/backup/download")
+def backup_download():
+    from flask import Response
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    p = ph()
+    data = {"app": "StuPlan", "exported_at": date.today().isoformat(), "username": session.get("username")}
+    for table in BACKUP_TABLES:
+        try:
+            cursor.execute(f"SELECT * FROM {table} WHERE user_id={p} ORDER BY id", (get_user_id(),))
+            data[table] = fetchall_as_dict(cursor)
+        except Exception:
+            conn.rollback() if hasattr(conn, "rollback") else None
+            data[table] = []
+    conn.close()
+    body = json.dumps(data, ensure_ascii=False, indent=2, default=str)
+    name = f"stuplan_backup_{date.today().isoformat()}.json"
+    return Response(body, mimetype="application/json", headers={"Content-Disposition": f"attachment; filename={name}"})
+
 @app.route("/set_language_stay/<lang>")
 def set_language_stay(lang):
-    if lang in ["ja", "en", "np"]:
+    if lang in ["ja", "en"]:
         session["lang"] = lang
     return redirect("/profile")

@@ -13,12 +13,14 @@
         <section class="card schedule-card">
             <h2>📅 {{ t.schedule_edit_title }}</h2>
             <form method="POST" class="add-form">
+                {% set has_date = item.time and item.time|length >= 16 and item.time[4] == '-' %}
                 <label>{{ t.time }}</label>
-                <input type="text" name="time" value="{{ item.time }}" required>
+                <input type="date" name="date" value="{{ item.time[:10] if has_date else '' }}">
+                <input type="time" name="time" value="{{ item.time[11:16] if has_date else item.time }}" required style="margin-top:6px;">
                 <label>{{ t.title_label }}</label>
                 <input type="text" name="title" value="{{ item.title }}" required>
                 <label>{{ t.place }}</label>
-                <input type="text" name="place" value="{{ item.place }}" required>
+                <input type="text" name="place" value="{{ item.place }}">
                 <button type="submit">{{ t.save }}</button>
             </form>
         </section>

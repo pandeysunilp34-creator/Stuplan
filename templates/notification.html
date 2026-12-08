@@ -21,12 +21,17 @@
                         <span class="notification-message">{{ n.message }}</span>
                         <span class="notification-time">{{ n.time }}</span>
                     </div>
-                    <a href="/notification/delete/{{ n.id }}" class="delete-link" onclick="return confirm('{{ t.confirm_delete }}');">{{ t.delete }}</a>
+                    <details class="sp-menu">
+                    <summary aria-label="メニュー">⋯</summary>
+                    <div class="sp-menu-list">
+                    <a href="/notification/delete/{{ n.id }}" class="danger" onclick="return confirm('{{ t.confirm_delete }}');">{{ t.delete }}</a>
+                    </div>
+                    </details>
                 </li>
                 {% endfor %}
             </ul>
             {% else %}
-            <p>{{ t.notification_empty }}</p>
+            <p class="empty-note">{{ t.notification_empty }}</p>
             {% endif %}
             <a href="/notification/add" class="add-link">{{ t.notification_add }}</a>
         </section>
@@ -39,5 +44,6 @@
         <a href="/parttime" class="nav-item "><span class="nav-icon">💼</span><span>Part-time</span></a>
         <a href="/dashboard" class="nav-item "><span class="nav-icon">📊</span><span>Dashboard</span></a>
     </nav>
+{% include "_menu_js.html" %}
 </body>
 </html>

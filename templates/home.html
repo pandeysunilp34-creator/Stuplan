@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ja">
+<html lang="{{ lang }}">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -23,6 +23,10 @@
         .home-card-badge.purple{background:#5B2D8E}
         .home-card-badge.orange{background:#e67e22}
         .today-box{max-width:700px;margin:16px auto 0;background:#fff;border-radius:14px;padding:14px 16px;box-shadow:0 2px 8px rgba(0,0,0,.08);margin-left:max(16px,calc((100% - 700px)/2));margin-right:max(16px,calc((100% - 700px)/2))}
+        .week-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:4px}
+        .week-grid a{display:flex;flex-direction:column;align-items:center;background:#f4f7f4;border-radius:10px;padding:8px 4px;text-decoration:none;color:#555;font-size:.75rem}
+        .week-grid b{font-size:1.2rem;color:#2e8b57}
+        .week-grid small{color:#999;font-size:.7rem}
         .today-head{font-weight:bold;color:#2e8b57;margin-bottom:6px}
         .today-row{display:block;padding:6px 0;color:#1a1a1a;text-decoration:none;border-top:1px solid #f0f0f0;font-size:.95rem}
         .today-row:first-of-type{border-top:none}
@@ -37,12 +41,15 @@
         {% if session.username %}
         <div class="home-user-bar">
             <a href="/profile">👤 {{ session.username }}</a>
-            <a href="/logout">{% if lang == 'en' %}Logout{% elif lang == 'np' %}लगआउट{% else %}ログアウト{% endif %}</a>
+            <a href="/logout">{% if lang == 'en' %}Logout{% else %}ログアウト{% endif %}</a>
         </div>
         {% endif %}
     </div>
     <div class="today-box">
         <div class="today-head">{% if lang == 'en' %}Today{% else %}今日{% endif %} {{ today.month }}/{{ today.day }}{% if lang != 'en' %}({{ weekday }}){% endif %}</div>
+        {% for sc in today_schedules %}
+        <a href="/schedule" class="today-row">📅 {{ sc.time[11:16] }} {{ sc.title }}{% if sc.place %}（{{ sc.place }}）{% endif %}</a>
+        {% endfor %}
         {% for sft in today_shifts %}
         <a href="/parttime" class="today-row">💼 {{ sft.place }} {{ sft.start }}〜{{ sft.end }}</a>
         {% else %}
@@ -52,6 +59,27 @@
         {% if next_pay %}
         <a href="/salary?month={{ next_pay.pay_month }}" class="today-row">💴 {% if lang == 'en' %}Next payday {{ next_pay.payday.month }}/{{ next_pay.payday.day }}: ¥{{ '{:,}'.format(next_pay.amount) }}{% else %}次の給料日 {{ next_pay.payday.month }}/{{ next_pay.payday.day }}　予定 {{ '{:,}'.format(next_pay.amount) }}円{% endif %}</a>
         {% endif %}
+    </div>
+    <div class="today-box">
+        <div class="today-head">{% if lang == 'en' %}Tomorrow{% else %}明日{% endif %} {{ tomorrow.month }}/{{ tomorrow.day }}{% if lang != 'en' %}({{ tomorrow_weekday }}){% endif %}</div>
+        {% for sc in tomorrow_schedules %}
+        <a href="/schedule" class="today-row">📅 {{ sc.time[11:16] }} {{ sc.title }}</a>
+        {% endfor %}
+        {% for sft in tomorrow_shifts %}
+        <a href="/parttime" class="today-row">💼 {{ sft.place }} {{ sft.start }}〜{{ sft.end }}</a>
+        {% endfor %}
+        {% for hw in tomorrow_homework %}
+        <a href="/homework" class="today-row">📝 {% if lang == 'en' %}Due{% else %}締め切り{% endif %}：{{ hw.subject }} {{ hw.task }}</a>
+        {% endfor %}
+        {% if not tomorrow_schedules and not tomorrow_shifts and not tomorrow_homework %}
+        <div class="today-row muted">{% if lang == 'en' %}Nothing planned for tomorrow{% else %}明日の予定はありません{% endif %}</div>
+        {% endif %}
+        <div class="today-head" style="margin-top:10px;">{% if lang == 'en' %}This week{% else %}今週{% endif %} <span style="font-weight:400;color:#888;">{{ week_range }}</span></div>
+        <div class="week-grid">
+            <a href="/parttime"><b>{{ week_shift_count }}</b>{% if lang == 'en' %}shifts{% else %}シフト{% endif %}<small>{{ week_hours }}h</small></a>
+            <a href="/schedule"><b>{{ week_schedules }}</b>{% if lang == 'en' %}events{% else %}予定{% endif %}</a>
+            <a href="/homework"><b>{{ week_homework }}</b>{% if lang == 'en' %}due{% else %}締め切り{% endif %}</a>
+        </div>
     </div>
     <div class="home-grid">
         <a href="/parttime" class="home-card">

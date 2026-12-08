@@ -23,17 +23,22 @@
             {% if schedules %}
             <ul class="schedule-list">
                 {% for item in schedules %}
-                <li class="schedule-item">
-                    <span class="schedule-time">{{ item.time }}</span>
+                <li class="schedule-item{% if item.time and item.time[:10] < today %} past{% endif %}">
+                    <span class="schedule-time">{% if item.time and item.time|length >= 16 and item.time[4] == '-' %}{{ item.time[5:7]|int }}/{{ item.time[8:10]|int }} {{ item.time[11:16] }}{% else %}{{ item.time }}{% endif %}</span>
                     <span class="schedule-title">{{ item.title }}</span>
                     <span class="schedule-place">{{ item.place }}</span>
-                    <a href="/schedule/edit/{{ item.id }}" class="edit-link">{{ t.edit }}</a>
-                    <a href="/schedule/delete/{{ item.id }}" class="delete-link" onclick="return confirm('{{ t.confirm_delete }}');">{{ t.delete }}</a>
+                    <details class="sp-menu">
+                    <summary aria-label="メニュー">⋯</summary>
+                    <div class="sp-menu-list">
+                    <a href="/schedule/edit/{{ item.id }}">{{ t.edit }}</a>
+                    <a href="/schedule/delete/{{ item.id }}" class="danger" onclick="return confirm('{{ t.confirm_delete }}');">{{ t.delete }}</a>
+                    </div>
+                    </details>
                 </li>
                 {% endfor %}
             </ul>
             {% else %}
-            <p>{% if keyword %}{{ t.schedule_not_found }}{% else %}{{ t.schedule_empty }}{% endif %}</p>
+            <p class="empty-note">{% if keyword %}{{ t.schedule_not_found }}{% else %}{{ t.schedule_empty }}{% endif %}</p>
             {% endif %}
             <a href="/schedule/add" class="add-link">{{ t.schedule_add }}</a>
         </section>
@@ -46,5 +51,6 @@
         <a href="/parttime" class="nav-item "><span class="nav-icon">💼</span><span>Part-time</span></a>
         <a href="/dashboard" class="nav-item "><span class="nav-icon">📊</span><span>Dashboard</span></a>
     </nav>
+{% include "_menu_js.html" %}
 </body>
 </html>
