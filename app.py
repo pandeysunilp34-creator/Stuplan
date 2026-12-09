@@ -521,10 +521,17 @@ def set_language(lang):
         session["lang"] = lang
     return redirect("/home" if "user_id" in session else "/login")
 
+def _logout_keep_lang():
+    lang = session.get("lang")
+    session.clear()
+    if lang:
+        session["lang"] = lang
+
 @app.route("/login", methods=["GET", "POST"])
 def login():
     lang = session.get("lang", "ja")
     if request.method == "POST":
+        _logout_keep_lang()   # 前のログインを必ず消してから、新しくログインする
         username = request.form["username"]
         password = request.form["password"]
         conn = get_db_connection()
@@ -546,6 +553,7 @@ def login():
 def register():
     lang = session.get("lang", "ja")
     if request.method == "POST":
+        _logout_keep_lang()   # 新しいアカウントを作るときは、前のログインを消す
         username = request.form["username"]
         password = request.form["password"]
         hashed = generate_password_hash(password)
